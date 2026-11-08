@@ -212,7 +212,7 @@ iPhone (Home) ── Wi-Fi ── XIAO ESP32-S3 (наше устройство)
 - код на C и C++: `cpp-coding-standards`, `modern-cpp`;
 - любая новая логика: `superpowers:test-driven-development`;
 - ошибки и сбои: `superpowers:systematic-debugging`;
-- завершение задачи: `superpowers:verification-before-completion`, затем `simplify`;
+- завершение задачи, до отправки на ревью: `simplify` на изменённом коде, затем `superpowers:verification-before-completion`;
 - завершённый этап: `superpowers:requesting-code-review`, `code-review` и независимая проверка через `second-opinion` (Codex, только чтение).
 
 Если для задачи нет подходящего навыка, сначала ищется новый через `find-skills`. В сообщении о завершении задачи указывается, какие навыки применены и что они изменили.

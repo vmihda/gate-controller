@@ -40,7 +40,7 @@
 | Скрипты на Python, если появятся | `python-testing-patterns`, `python-anti-patterns` |
 | Инструкция для человека у ворот | `humanizer-ru` |
 | Ошибки и падения | `superpowers:systematic-debugging` |
-| Завершение задачи | `superpowers:verification-before-completion`, затем `simplify` на изменённом коде |
+| Завершение задачи, до отправки на ревью | `simplify` на изменённом коде, затем `superpowers:verification-before-completion` (решение владельца от 2026-11-09: упрощение всегда до ревью) |
 | Завершённая задача и вся ветка | `superpowers:requesting-code-review`, `code-review` |
 | Независимая проверка кода, схем и решений | `second-opinion` через Codex, только чтение, на каждой завершённой задаче |
 | Ответы на замечания ревью | `superpowers:receiving-code-review` |
