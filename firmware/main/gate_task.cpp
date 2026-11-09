@@ -40,11 +40,6 @@ uint32_t not_before(uint32_t at_ms, uint32_t floor_ms)
     return static_cast<int32_t>(at_ms - floor_ms) < 0 ? floor_ms : at_ms;
 }
 
-bool same_status(const gate_status_t &a, const gate_status_t &b)
-{
-    return a.state == b.state && a.busy == b.busy && a.error == b.error;
-}
-
 void publish(const gate_status_t &status)
 {
     taskENTER_CRITICAL(&s_status_lock);
@@ -81,7 +76,7 @@ public:
         feed_edges();
         last_ms_ = not_before(clock_ms(), last_ms_);
         flash_decoder_tick(&decoder_, last_ms_);
-        take_commands();
+        const bool command_taken = take_commands();
 #if CONFIG_GATE_SIM
         if (s_hang_requested.load()) {
             hang_with_relay_on();
@@ -96,7 +91,7 @@ public:
         }
 
         const gate_status_t status = current_status();
-        if (!same_status(status, s_status)) {
+        if (gate_status_publish_due(&s_status, &status, command_taken)) {
             publish(status);
         }
     }
@@ -122,12 +117,16 @@ private:
         }
     }
 
-    void take_commands()
+    // True when at least one command was taken.
+    bool take_commands()
     {
+        bool taken = false;
         gate_cmd_t cmd{};
         while (xQueueReceive(s_commands, &cmd, 0) == pdTRUE) {
             gate_controller_command(&controller_, cmd, last_ms_);
+            taken = true;
         }
+        return taken;
     }
 
     flash_decoder_t decoder_{};

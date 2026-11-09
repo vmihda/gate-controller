@@ -6,18 +6,13 @@
 #include <sdkconfig.h>
 
 #include "gate_controller.h"
+#include "gate_status.h"
 
 // Runs on the gate task, so it must return quickly.
 using gate_state_listener = void (*)(gate_state_t state, bool busy, gate_error_t error);
 
-struct gate_status_t {
-    gate_state_t state;
-    bool busy;
-    gate_error_t error;
-};
-
-// Needs relay_out_init() and flash_in_init() done. The listener is called once at start and then on
-// every change.
+// Needs relay_out_init() and flash_in_init() done. The listener is called once at start, then on every
+// change and after every command taken (gate_status_publish_due).
 [[nodiscard]] esp_err_t gate_task_start(gate_state_listener on_change);
 
 // Thread-safe, from Matter or the console. A new command replaces the active one.

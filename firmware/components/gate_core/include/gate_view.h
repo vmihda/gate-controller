@@ -23,8 +23,8 @@ typedef struct gate_view {
 
 void gate_view_init(gate_view_t *v);
 /* Folds in one published status. UNKNOWN keeps the last position and motion, so Home does not flap at the
- * start and the end of a blinking run. Returns true when the view changed. */
-bool gate_view_update(gate_view_t *v, gate_state_t state, bool busy, gate_error_t error);
+ * start and the end of a blinking run. */
+void gate_view_update(gate_view_t *v, gate_state_t state, bool busy, gate_error_t error);
 /* The gate moves or a command runs. */
 bool gate_view_active(const gate_view_t *v);
 /* Where the gate is heading: the motion's direction, else the position. False while a command waits for the

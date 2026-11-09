@@ -85,15 +85,6 @@ static void test_busy_and_error_follow_the_gate_task(void) {
     CHECK(v.error == GATE_ERR_NONE);
 }
 
-static void test_update_reports_a_change(void) {
-    gate_view_t v = settled(GATE_STATE_CLOSED);
-    CHECK(!gate_view_update(&v, GATE_STATE_CLOSED, false, GATE_ERR_NONE));
-    CHECK(!gate_view_update(&v, GATE_STATE_UNKNOWN, false, GATE_ERR_NONE));
-    CHECK(gate_view_update(&v, GATE_STATE_OPENING, false, GATE_ERR_NONE));
-    CHECK(gate_view_update(&v, GATE_STATE_OPENING, true, GATE_ERR_NONE));
-    CHECK(gate_view_update(&v, GATE_STATE_OPENING, true, GATE_ERR_OBSTACLE));
-}
-
 static void test_active_while_moving_or_running_a_command(void) {
     gate_view_t v = settled(GATE_STATE_CLOSED);
     CHECK(!gate_view_active(&v));
@@ -155,7 +146,6 @@ int main(void) {
     RUN_TEST(test_unknown_keeps_the_last_stationary_state);
     RUN_TEST(test_unknown_inside_a_blinking_run_keeps_the_motion);
     RUN_TEST(test_busy_and_error_follow_the_gate_task);
-    RUN_TEST(test_update_reports_a_change);
     RUN_TEST(test_active_while_moving_or_running_a_command);
     RUN_TEST(test_target_is_the_position_when_idle);
     RUN_TEST(test_target_follows_the_motion);

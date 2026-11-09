@@ -7,7 +7,9 @@
 #include <esp_log.h>
 #include <esp_matter.h>
 #include <esp_system.h>
+#include <esp_timer.h>
 #include <freertos/FreeRTOS.h>
+#include <freertos/task.h>
 #include <platform/CHIPDeviceLayer.h>
 #include <sdkconfig.h>
 
@@ -51,10 +53,20 @@ portMUX_TYPE s_pending_lock = portMUX_INITIALIZER_UNLOCKED;
 gate_status_t s_pending = {GATE_STATE_UNKNOWN, false, GATE_ERR_NONE};
 std::atomic<bool> s_started{false};
 std::atomic<bool> s_apply_scheduled{false};
+esp_timer_handle_t s_retry_timer = nullptr;  // retries a ScheduleWork that failed, so the newest status is not lost
+constexpr uint64_t schedule_retry_us = 200'000;
+
+// esp_matter::factory_reset() only schedules the CHIP part on the Matter task (Server::ScheduleFactoryReset,
+// then ConfigurationManagerImpl::DoFactoryReset erases fabrics and Wi-Fi and calls esp_restart()). This bounds
+// the wait for it.
+constexpr TickType_t factory_reset_timeout = pdMS_TO_TICKS(10'000);
 
 // Matter task only.
 gate_view_t s_view{};                     // folded from every applied status
 gate_error_t s_shown_error = GATE_ERR_NONE;  // the error the endpoint shows: tells a new error from a shown one
+
+// Each kind's show() writes the whole view to the endpoint, every time, and returns whether the error step
+// was done; only then does s_shown_error advance, so a failed error write is retried at the next apply.
 
 void command_from_home(gate_cmd_t cmd)
 {
@@ -87,8 +99,8 @@ public:
     Status HandleStopCommand() override { return Status::UnsupportedCommand; }
 
     Status HandleMoveToCommand(const chip::Optional<ClosureControl::TargetPositionEnum> &position,
-                               const chip::Optional<bool> &, const chip::Optional<chip::app::Clusters::Globals::ThreeLevelAutoEnum> &)
-        override
+                               const chip::Optional<bool> &,
+                               const chip::Optional<chip::app::Clusters::Globals::ThreeLevelAutoEnum> &) override
     {
         if (!position.HasValue()) {
             return Status::InvalidCommand;
@@ -134,10 +146,21 @@ ClosureControl::TargetPositionEnum closure_target(gate_position_t position)
                                             : ClosureControl::TargetPositionEnum::kMoveToFullyOpen;
 }
 
+// Logs a failed cluster write; true when it succeeded.
+bool closure_ok(const char *what, CHIP_ERROR err)
+{
+    if (err != CHIP_NO_ERROR) {
+        ESP_LOGE(TAG, "Closure %s failed: %" CHIP_ERROR_FORMAT, what, err.Format());
+        return false;
+    }
+    return true;
+}
+
 // MainState: Moving while the gate moves or a command runs, else Stopped. A new error goes into
 // CurrentErrorList, which also sends the OperationalError event and sets MainState to Error; MainState then
 // returns to Stopped, because the cluster refuses MoveTo in the Error state and Home must be able to send the
-// next command. The list stays filled until the next command starts. Returns false before the cluster exists.
+// next command. The list stays filled until the next command starts. Each step runs whatever the others did.
+// False before the cluster exists.
 bool show(const gate_view_t &view, gate_error_t shown_error)
 {
     ClosureControl::ClosureControlCluster *const cluster = ClosureControl::GetClusterInstance(s_endpoint);
@@ -153,32 +176,29 @@ bool show(const gate_view_t &view, gate_error_t shown_error)
             chip::MakeOptional(chip::app::DataModel::MakeNullable(closure_position(view.position))), chip::NullOptional,
             chip::NullOptional, chip::app::DataModel::MakeNullable(view.position == GATE_POSITION_CLOSED)));
     }
-    CHIP_ERROR err = cluster->SetOverallCurrentState(current);
+    closure_ok("OverallCurrentState", cluster->SetOverallCurrentState(current));
 
     gate_position_t target = GATE_POSITION_UNKNOWN;
-    if (err == CHIP_NO_ERROR && gate_view_target(&view, &target)) {
+    if (gate_view_target(&view, &target)) {
         Nullable<ClosureControl::GenericOverallTargetState> overall_target;
         if (target != GATE_POSITION_UNKNOWN) {
             overall_target.SetNonNull(ClosureControl::GenericOverallTargetState(
                 chip::MakeOptional(chip::app::DataModel::MakeNullable(closure_target(target)))));
         }
-        err = cluster->SetOverallTargetState(overall_target);
+        closure_ok("OverallTargetState", cluster->SetOverallTargetState(overall_target));
     }
 
-    if (err == CHIP_NO_ERROR && view.error != shown_error) {
+    bool error_shown = true;
+    if (view.error != shown_error) {
         cluster->ClearCurrentErrorList();
         if (view.error != GATE_ERR_NONE) {
-            err = cluster->AddErrorToCurrentErrorList(closure_error(view.error));
+            error_shown =
+                closure_ok("CurrentErrorList", cluster->AddErrorToCurrentErrorList(closure_error(view.error)));
         }
     }
-    if (err == CHIP_NO_ERROR) {
-        err = cluster->SetMainState(gate_view_active(&view) ? ClosureControl::MainStateEnum::kMoving
-                                                            : ClosureControl::MainStateEnum::kStopped);
-    }
-    if (err != CHIP_NO_ERROR) {
-        ESP_LOGE(TAG, "Closure update failed: %" CHIP_ERROR_FORMAT, err.Format());
-    }
-    return true;
+    closure_ok("MainState", cluster->SetMainState(gate_view_active(&view) ? ClosureControl::MainStateEnum::kMoving
+                                                                         : ClosureControl::MainStateEnum::kStopped));
+    return error_shown;
 }
 
 // ============================================================================================================
@@ -262,20 +282,34 @@ chip::BitMask<WindowCovering::SafetyStatus> safety_status(gate_error_t error)
     return status;
 }
 
+// Logs a failed attribute write; true when it succeeded.
+bool window_covering_ok(const char *what, Status status)
+{
+    if (status != Status::Success) {
+        ESP_LOGE(TAG, "Window Covering %s failed: 0x%02x", what, chip::to_underlying(status));
+        return false;
+    }
+    return true;
+}
+
 // The target goes first, so the SDK computes OperationalStatus from the new target and the new position.
 bool show(const gate_view_t &view, gate_error_t)
 {
     gate_position_t target = GATE_POSITION_UNKNOWN;
     if (gate_view_target(&view, &target)) {
-        WindowCovering::Attributes::TargetPositionLiftPercent100ths::Set(s_endpoint, lift_percent100ths(target));
+        window_covering_ok("TargetPositionLiftPercent100ths",
+                           WindowCovering::Attributes::TargetPositionLiftPercent100ths::Set(
+                               s_endpoint, lift_percent100ths(target)));
     }
     // Only the Percent100ths position: WindowCovering::LiftPositionSet would also write the absolute and the
     // percent position, which this endpoint does not have.
-    WindowCovering::Attributes::CurrentPositionLiftPercent100ths::Set(s_endpoint, lift_percent100ths(view.position));
+    window_covering_ok("CurrentPositionLiftPercent100ths",
+                       WindowCovering::Attributes::CurrentPositionLiftPercent100ths::Set(
+                           s_endpoint, lift_percent100ths(view.position)));
     // The attribute accessor, not WindowCovering::SafetyStatusSet: the SDK header declares that one with a
     // const reference but defines it with a non-const one, so the declared function does not link.
-    WindowCovering::Attributes::SafetyStatus::Set(s_endpoint, safety_status(view.error));
-    return true;
+    return window_covering_ok("SafetyStatus",
+                              WindowCovering::Attributes::SafetyStatus::Set(s_endpoint, safety_status(view.error)));
 }
 
 // ============================================================================================================
@@ -304,12 +338,15 @@ endpoint_t *create_gate_endpoint(node_t *node)
 bool show(const gate_view_t &view, gate_error_t shown_error)
 {
     DoorLockServer &server = DoorLockServer::Instance();
-    if (view.position != GATE_POSITION_UNKNOWN) {
-        server.SetLockState(s_endpoint,
-                            view.position == GATE_POSITION_CLOSED ? DlLockState::kLocked : DlLockState::kUnlocked);
+    if (view.position != GATE_POSITION_UNKNOWN &&
+        !server.SetLockState(s_endpoint,
+                             view.position == GATE_POSITION_CLOSED ? DlLockState::kLocked : DlLockState::kUnlocked)) {
+        ESP_LOGE(TAG, "Door Lock LockState failed");
     }
-    if (view.error != GATE_ERR_NONE && view.error != shown_error) {
-        server.SendLockAlarmEvent(s_endpoint, AlarmCodeEnum::kLockJammed);
+    if (view.error != GATE_ERR_NONE && view.error != shown_error &&
+        !server.SendLockAlarmEvent(s_endpoint, AlarmCodeEnum::kLockJammed)) {
+        ESP_LOGE(TAG, "Door Lock DoorLockAlarm failed");
+        return false;
     }
     return true;
 }
@@ -339,8 +376,14 @@ void schedule_apply()
     }
     if (chip::DeviceLayer::PlatformMgr().ScheduleWork(apply_pending) != CHIP_NO_ERROR) {
         s_apply_scheduled.store(false);
-        ESP_LOGE(TAG, "gate status not scheduled");
+        ESP_LOGE(TAG, "gate status not scheduled, retrying");
+        (void)esp_timer_start_once(s_retry_timer, schedule_retry_us);  // already running: that retry covers it
     }
+}
+
+void retry_schedule(void *)
+{
+    schedule_apply();
 }
 
 void refresh_connection_state()
@@ -417,6 +460,17 @@ esp_err_t matter_app_start(matter_command_handler on_command)
     }
     s_on_command = on_command;
     gate_view_init(&s_view);
+    const esp_timer_create_args_t retry_args = {
+        .callback = retry_schedule,
+        .arg = nullptr,
+        .dispatch_method = ESP_TIMER_TASK,
+        .name = "matter_retry",
+        .skip_unhandled_events = true,
+    };
+    if (esp_timer_create(&retry_args, &s_retry_timer) != ESP_OK) {
+        ESP_LOGE(TAG, "retry timer create failed");
+        return ESP_ERR_NO_MEM;
+    }
 
     node::config_t node_config;
     node_t *const node = node::create(&node_config, on_attribute_update, on_identify);
@@ -452,7 +506,14 @@ void matter_app_publish(gate_state_t state, bool busy, gate_error_t error)
 
 void matter_app_factory_reset()
 {
+    // An error here means only the esp-matter attribute store was not erased: factory_reset() schedules the
+    // CHIP reset either way (esp_matter_core.cpp), so the wait below still lets it erase and restart.
     const esp_err_t err = esp_matter::factory_reset();
-    ESP_LOGE(TAG, "factory reset failed: %s", esp_err_to_name(err));
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "factory reset: attribute store not erased: %s", esp_err_to_name(err));
+    }
+    // Runs on the button task, which the task watchdog does not watch; the gate task keeps running meanwhile.
+    vTaskDelay(factory_reset_timeout);
+    ESP_LOGE(TAG, "factory reset did not restart the chip in time, restarting");
     esp_restart();
 }

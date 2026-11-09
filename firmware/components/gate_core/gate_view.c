@@ -10,9 +10,8 @@ void gate_view_init(gate_view_t *v)
     };
 }
 
-bool gate_view_update(gate_view_t *v, gate_state_t state, bool busy, gate_error_t error)
+void gate_view_update(gate_view_t *v, gate_state_t state, bool busy, gate_error_t error)
 {
-    const gate_view_t before = *v;
     switch (state) {
     case GATE_STATE_CLOSED:
         v->position = GATE_POSITION_CLOSED;
@@ -33,8 +32,6 @@ bool gate_view_update(gate_view_t *v, gate_state_t state, bool busy, gate_error_
     }
     v->busy = busy;
     v->error = error;
-    return v->position != before.position || v->motion != before.motion || v->busy != before.busy ||
-           v->error != before.error;
 }
 
 bool gate_view_active(const gate_view_t *v)
