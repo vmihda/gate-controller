@@ -7,7 +7,7 @@
 _Static_assert(GATE_MAX_PULSES >= 3u, "the command plans need three pulses");
 _Static_assert(GATE_PULSE_MS < 1500u, "the spec allows at most 1.5 s of relay contact");
 
-#define PULSE_SPACING_MS (GATE_PULSE_MS + GATE_PULSE_GAP_MS)
+#define PULSE_SPACING_MS (GATE_PULSE_SPACING_MS + GATE_PULSE_SPACING_MARGIN_MS)
 #define CONFIRM_LIMIT_MS (GATE_PULSE_MS + GATE_CONFIRM_TIMEOUT_MS)  /* counted from the pulse start */
 
 static uint32_t elapsed(uint32_t now_ms, uint32_t then_ms)
@@ -61,6 +61,20 @@ static void track(gate_controller_t *c, gate_state_t state, uint32_t now_ms)
         c->unknown_timing = true;
         c->unknown_since_ms = now_ms;
     }
+    if (state != c->seen_state) {
+        c->seen_state = state;
+        c->seen_since_ms = now_ms;
+        c->seen_confirmed = false;
+    } else if (!c->seen_confirmed && elapsed(now_ms, c->seen_since_ms) > GATE_STEADY_AFTER_MS) {
+        c->seen_confirmed = true;
+    }
+}
+
+/* See gate_controller_step in the header: a motion must be confirmed before a pulse may stop it. */
+static bool evidence_holds(const gate_controller_t *c, gate_state_t state)
+{
+    const bool moving = state == GATE_STATE_OPENING || state == GATE_STATE_CLOSING;
+    return !moving || c->seen_confirmed;
 }
 
 static bool unknown_too_long(const gate_controller_t *c, uint32_t now_ms)
@@ -230,7 +244,8 @@ bool gate_controller_step(gate_controller_t *c, gate_state_t state, gate_motion_
     }
 
     /* A due pulse fires only while the gate is in the planned state, so never into UNKNOWN. */
-    return c->active && c->phase == GATE_PHASE_PULSE && state == c->pulse_from && try_fire(c, state, now_ms);
+    return c->active && c->phase == GATE_PHASE_PULSE && state == c->pulse_from && evidence_holds(c, state) &&
+           try_fire(c, state, now_ms);
 }
 
 bool gate_controller_busy(const gate_controller_t *c)

@@ -1,5 +1,6 @@
 # Obstacle while CLOSE is running: Nice reverses for 1 s and stops. The command is cancelled with
-# OBSTACLE, no more pulses: the gate stays where the reversal left it.
+# OBSTACLE, no more pulses: the gate stays where the reversal left it, and the contact count proves no
+# pulse came during the reversal either (Nice ignores a step then, so the position cannot show it).
 name: obstacle during closing
 version: 1
 author: gate-controller
@@ -28,3 +29,7 @@ steps:
   - wait-serial: 'gate: state=NOT_CLOSED busy=0 error=OBSTACLE'
   - expect-pin: { part-id: nice, name: OPEN, value: 0 }
   - expect-pin: { part-id: nice, name: CLOSED, value: 0 }
+  - name: no closure since the obstacle, not even one Nice ignored during the reversal (open + close = 2)
+    set-control: { part-id: obstacle, name: pressed, value: 1 }
+  - expect-chip-output: 'nice: 2 closures so far'
+  - set-control: { part-id: obstacle, name: pressed, value: 0 }

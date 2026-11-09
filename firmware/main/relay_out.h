@@ -18,6 +18,7 @@
 [[nodiscard]] esp_err_t relay_out_watch_this_task();
 void relay_out_feed_watchdogs();
 
-// Starts one high pulse of `ms` on D1. False if a pulse is still active, `ms` is out of range, or
+// Starts one high pulse of `ms` on D1. False if a pulse is still active, `ms` is out of range, the
+// previous accepted pulse started less than GATE_PULSE_MS + GATE_PULSE_GAP_MS ago (pulse_spacing), or
 // the RMT driver refused it.
 [[nodiscard]] bool relay_out_pulse(uint32_t ms);

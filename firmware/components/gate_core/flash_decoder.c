@@ -2,23 +2,60 @@
 
 #include "gate_config.h"
 
-static bool in_band(uint32_t period_ms, uint32_t nominal_ms)
+#define LIT_SHARE(period_ms) ((period_ms) * FLASH_BLINK_DUTY_PCT / 100u)
+#define DARK_SHARE(period_ms) ((period_ms) * (100u - FLASH_BLINK_DUTY_PCT) / 100u)
+#define HALF_JITTER_MS (2u * GATE_EDGE_JITTER_MS)
+
+/* The widened slow and fast bands must stay apart, for the period and for each half. */
+_Static_assert(GATE_PERIOD_MAX_MS(FLASH_FAST_PERIOD_MS) + GATE_EDGE_JITTER_MS <
+                   GATE_PERIOD_MIN_MS(FLASH_SLOW_PERIOD_MS) - GATE_EDGE_JITTER_MS,
+               "slow and fast period bands overlap");
+_Static_assert(GATE_PERIOD_MAX_MS(LIT_SHARE(FLASH_FAST_PERIOD_MS)) + HALF_JITTER_MS <
+                   GATE_PERIOD_MIN_MS(LIT_SHARE(FLASH_SLOW_PERIOD_MS)) - HALF_JITTER_MS,
+               "slow and fast lit halves overlap");
+_Static_assert(GATE_PERIOD_MAX_MS(DARK_SHARE(FLASH_FAST_PERIOD_MS)) + HALF_JITTER_MS <
+                   GATE_PERIOD_MIN_MS(DARK_SHARE(FLASH_SLOW_PERIOD_MS)) - HALF_JITTER_MS,
+               "slow and fast dark halves overlap");
+_Static_assert(GATE_PERIOD_MIN_MS(LIT_SHARE(FLASH_FAST_PERIOD_MS)) > HALF_JITTER_MS &&
+                   GATE_PERIOD_MIN_MS(DARK_SHARE(FLASH_FAST_PERIOD_MS)) > HALF_JITTER_MS,
+               "the widened bands must not reach zero");
+
+static bool fits(uint32_t ms, uint32_t nominal_ms, uint32_t jitter_ms)
 {
-    return period_ms >= GATE_PERIOD_MIN_MS(nominal_ms) && period_ms <= GATE_PERIOD_MAX_MS(nominal_ms);
+    return ms >= GATE_PERIOD_MIN_MS(nominal_ms) - jitter_ms && ms <= GATE_PERIOD_MAX_MS(nominal_ms) + jitter_ms;
 }
 
-static gate_state_t classify_period(uint32_t period_ms)
+/* One period is a blink of the given nominal period only if the period and both its halves fit. A period
+ * cut short by a stop has a full half of one blink and a truncated half that does not fit it (review C1:
+ * a slow lit half and a slow dark half cut short by a stop make a period in the fast band).
+ * One exception, for opening: FLASH stays lit through a stop and into the next motion, so a lit half can
+ * hold the end of one motion and the start of the next, as when an obstacle reversal starts in a lit
+ * phase of closing. A dark half is never made longer by an event (arriving closed only lets an opening
+ * follow), so a full slow dark half after that lit half proves opening, and the lit half may be longer
+ * than its band. A fast period gets no such exception: a stop can cut a slow dark half down to a fast one. */
+static bool is_blink(uint32_t lit_ms, uint32_t dark_ms, uint32_t nominal_ms, bool long_lit_allowed)
 {
-    if (in_band(period_ms, FLASH_SLOW_PERIOD_MS)) {
+    const bool lit_fits = long_lit_allowed
+                              ? lit_ms >= GATE_PERIOD_MIN_MS(LIT_SHARE(nominal_ms)) - HALF_JITTER_MS
+                              : fits(lit_ms, LIT_SHARE(nominal_ms), HALF_JITTER_MS);
+    return fits(lit_ms + dark_ms, nominal_ms, GATE_EDGE_JITTER_MS) && lit_fits &&
+           fits(dark_ms, DARK_SHARE(nominal_ms), HALF_JITTER_MS);
+}
+
+/* lit_first: the period ends on a rise, so its dark half is the later one. */
+static gate_state_t classify(uint32_t lit_ms, uint32_t dark_ms, bool lit_first)
+{
+    if (is_blink(lit_ms, dark_ms, FLASH_SLOW_PERIOD_MS, lit_first)) {
         return GATE_STATE_OPENING;
     }
-    if (in_band(period_ms, FLASH_FAST_PERIOD_MS)) {
+    if (is_blink(lit_ms, dark_ms, FLASH_FAST_PERIOD_MS, false)) {
         return GATE_STATE_CLOSING;
     }
     return GATE_STATE_UNKNOWN;
 }
 
-/* A filtered edge: the period is measured against the previous edge in the same direction. */
+/* A filtered edge closes one period: from the previous edge in the same direction, through the opposite
+ * edge between them (edges alternate), to this one. */
 static void commit_edge(flash_decoder_t *d, bool lit, uint32_t at_ms)
 {
     const unsigned dir = lit ? 1u : 0u;
@@ -31,7 +68,11 @@ static void commit_edge(flash_decoder_t *d, bool lit, uint32_t at_ms)
     }
     d->level_lit = lit;
     if (d->have_edge[dir]) {
-        d->state = classify_period((uint32_t)(at_ms - d->last_edge_ms[dir]));
+        const uint32_t middle_ms = d->last_edge_ms[1u - dir];
+        const uint32_t first_half_ms = (uint32_t)(middle_ms - d->last_edge_ms[dir]);
+        const uint32_t second_half_ms = (uint32_t)(at_ms - middle_ms);
+        /* Ending on a rise, the period was lit, then dark; ending on a fall, dark, then lit. */
+        d->state = lit ? classify(first_half_ms, second_half_ms, true) : classify(second_half_ms, first_half_ms, false);
         if (d->state == GATE_STATE_OPENING) {
             d->run_motion = GATE_MOTION_OPENING;
         } else if (d->state == GATE_STATE_CLOSING) {

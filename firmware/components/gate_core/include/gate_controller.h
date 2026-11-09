@@ -53,18 +53,28 @@ typedef struct gate_controller {
     uint32_t phase_ms;
     gate_error_t error;
     /* Kept across commands. */
-    bool pulse_recent;        /* the last pulse is closer than GATE_PULSE_MS + GATE_PULSE_GAP_MS */
+    bool pulse_recent;        /* the last pulse is closer than the pulse spacing (see gate_controller.c) */
     uint32_t pulse_ms;        /* start of the last pulse */
     bool stale;               /* the decoder still shows the state we pulsed from */
     gate_state_t stale_state;
     bool unknown_timing;      /* UNKNOWN is being timed from unknown_since_ms */
     uint32_t unknown_since_ms;
+    gate_state_t seen_state;  /* the decoder state of the last step, seen without a break since seen_since_ms */
+    uint32_t seen_since_ms;
+    bool seen_confirmed;      /* seen_state has lasted longer than GATE_STEADY_AFTER_MS */
 } gate_controller_t;
 
 void gate_controller_init(gate_controller_t *c, uint32_t now_ms);
 /* Starts a command; replaces an active one. The pulse gap from the previous pulse is still kept. */
 void gate_controller_command(gate_controller_t *c, gate_cmd_t cmd, uint32_t now_ms);
-/* Call every 10 ms with the decoder's current state. True means: start one GATE_PULSE_MS pulse now. */
+/* Call every 10 ms with the decoder's current state, after the decoder's tick at the same time.
+ * True means: start one GATE_PULSE_MS pulse now.
+ * A pulse that stops a moving gate needs the motion confirmed: OPENING or CLOSING reported without a
+ * break for longer than GATE_STEADY_AFTER_MS. The decoder holds one reading at most that long after its
+ * last edge, so a confirmed motion went on after it was recognized. A single reading can come from a
+ * gate that already stopped (an obstacle reversal that ended, a period cut by a stop), and a pulse into
+ * a stopped gate starts it. Until then the pulse waits; if the motion ends first, the command ends
+ * with an error and no pulse. */
 bool gate_controller_step(gate_controller_t *c, gate_state_t state, gate_motion_t last_motion, uint32_t now_ms);
 bool gate_controller_busy(const gate_controller_t *c);
 /* Result of the last finished command; cleared when a new command starts. */

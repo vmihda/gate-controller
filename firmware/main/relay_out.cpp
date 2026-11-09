@@ -19,6 +19,7 @@
 #include "board_config.h"
 #include "clock_ms.h"
 #include "gate_config.h"
+#include "pulse_spacing.h"
 
 namespace {
 
@@ -48,6 +49,9 @@ rmt_channel_handle_t s_channel = nullptr;
 rmt_encoder_handle_t s_encoder = nullptr;
 rmt_symbol_word_t s_pulse_symbol{};  // read by the driver during the transmission
 std::atomic<bool> s_pulse_active{false};
+// Real start of the last accepted pulse. Touched only by the caller that won s_pulse_active, so by one
+// caller at a time; the done interrupt never reads it.
+pulse_spacing_t s_spacing{};
 wdt_hal_context_t s_rtc_wdt = RWDT_HAL_CONTEXT_DEFAULT();
 
 bool on_pulse_done(rmt_channel_handle_t, const rmt_tx_done_event_data_t *, void *)
@@ -126,6 +130,7 @@ esp_err_t start_rmt_channel()
 
 esp_err_t relay_out_init()
 {
+    pulse_spacing_init(&s_spacing);
     ESP_RETURN_ON_ERROR(drive_relay_pin_low(), TAG, "D1 output");
     stop_leftover_rmt_pulse();
     wait_for_rmt_handover();  // only then may D1 go to the RMT
@@ -172,11 +177,22 @@ bool relay_out_pulse(uint32_t ms)
     transmit_config.loop_count = 0;
     transmit_config.flags.eot_level = 0;  // low after the pulse
     transmit_config.flags.queue_nonblocking = 1;
+
+    // The controller stamps a pulse before this call, so a stall of the calling task in between would
+    // shorten the pause after the previous pulse. Spacing is held here on real starts instead: the check
+    // reads the clock right before the start and the record right after it, so the check is never later
+    // and the record never earlier than the real start.
+    if (!pulse_spacing_allows(&s_spacing, clock_ms())) {
+        s_pulse_active.store(false);
+        ESP_LOGE(TAG, "pulse refused: less than %u ms after the start of the previous one", GATE_PULSE_SPACING_MS);
+        return false;
+    }
     const esp_err_t err = rmt_transmit(s_channel, s_encoder, &s_pulse_symbol, sizeof(s_pulse_symbol), &transmit_config);
     if (err != ESP_OK) {
         s_pulse_active.store(false);
         ESP_LOGE(TAG, "pulse refused: %s", esp_err_to_name(err));
         return false;
     }
+    pulse_spacing_started(&s_spacing, clock_ms());
     return true;
 }

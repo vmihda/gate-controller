@@ -12,7 +12,7 @@
 #define TICK_MS 10u
 #define WRAP_MARGIN_MS 3000u
 #define PULSE_LOG_SIZE 64u
-#define PULSE_SPACING_MS (GATE_PULSE_MS + GATE_PULSE_GAP_MS)  // minimum distance between pulse starts
+#define PULSE_SPACING_MS (GATE_PULSE_SPACING_MS + GATE_PULSE_SPACING_MARGIN_MS)  // controller distance between pulse starts
 #define CONFIRM_LIMIT_MS (GATE_PULSE_MS + GATE_CONFIRM_TIMEOUT_MS)  // counted from the pulse start
 #define LEAD_MS 100u         // quiet time before a command
 #define REACTION_MS 300u     // decoder still reports the old state after a pulse
@@ -25,6 +25,11 @@
 #define FUZZ_SEGMENT_MAX_MS 3000u
 #define FUZZ_COMMAND_ODDS 4u
 #define FUZZ_SEED 0x2545F491u
+// A motion state confirms itself once it has lasted longer than the decoder can hold one reading without
+// a new edge (GATE_STEADY_AFTER_MS); this is the first tick after that.
+#define CORROBORATED_AFTER_MS ((GATE_STEADY_AFTER_MS / TICK_MS + 1u) * TICK_MS)
+// A motion state shown this long gets the stop pulse on its last tick.
+#define CONFIRM_RUN_MS (CORROBORATED_AFTER_MS + TICK_MS)
 
 static uint32_t g_t0;
 
@@ -88,6 +93,15 @@ static void rig_run(rig_t *r, gate_state_t state, uint32_t duration_ms)
     rig_run_lm(r, state, GATE_MOTION_NONE, duration_ms);
 }
 
+// The gate has been moving for a while before the test starts: the motion is confirmed. Elapsed time
+// counts from the end of that history.
+static void rig_init_moving(rig_t *r, gate_state_t motion)
+{
+    rig_init(r);
+    rig_run(r, motion, CORROBORATED_AFTER_MS);
+    r->start_ms = r->now_ms;
+}
+
 static void check_done(const rig_t *r, gate_error_t expected)
 {
     CHECK(!gate_controller_busy(&r->ctl));
@@ -135,7 +149,7 @@ static void test_open_from_closed(void)
 static void test_open_from_closing(void)
 {
     rig_t r;
-    rig_init(&r);
+    rig_init_moving(&r, GATE_STATE_CLOSING);
     rig_run(&r, GATE_STATE_CLOSING, LEAD_MS);
     rig_command(&r, GATE_CMD_OPEN);
     rig_run(&r, GATE_STATE_CLOSING, REACTION_MS);
@@ -198,14 +212,15 @@ static void test_close_after_stopped_closing(void)
     rig_run_lm(&r, GATE_STATE_NOT_CLOSED, GATE_MOTION_CLOSING, REACTION_MS);
     CHECK(r.pulses == 1u);
     rig_run(&r, GATE_STATE_UNKNOWN, RECOGNIZE_MS);
-    // Opening is the expected answer here; it is stopped as soon as the gap allows.
-    rig_run(&r, GATE_STATE_OPENING, REACTION_MS);
+    // Opening is the expected answer here; it is stopped once it is confirmed.
+    const uint32_t opening_at = rig_elapsed(&r);
+    rig_run(&r, GATE_STATE_OPENING, CONFIRM_RUN_MS);
     CHECK(r.pulses == 2u);
-    CHECK(r.pulse_at[1] == LEAD_MS + PULSE_SPACING_MS);
+    CHECK(r.pulse_at[1] == opening_at + CORROBORATED_AFTER_MS);
     rig_run(&r, GATE_STATE_UNKNOWN, SETTLE_MS);
     rig_run_lm(&r, GATE_STATE_NOT_CLOSED, GATE_MOTION_OPENING, PULSE_SPACING_MS);
     CHECK(r.pulses == 3u);
-    CHECK(r.pulse_at[2] == LEAD_MS + 2u * PULSE_SPACING_MS);
+    CHECK(r.pulse_at[2] == r.pulse_at[1] + PULSE_SPACING_MS);
     rig_run(&r, GATE_STATE_UNKNOWN, RECOGNIZE_MS);
     rig_run(&r, GATE_STATE_CLOSING, TRAVEL_MS);
     CHECK(gate_controller_busy(&r.ctl));
@@ -217,7 +232,7 @@ static void test_close_after_stopped_closing(void)
 static void test_close_from_opening(void)
 {
     rig_t r;
-    rig_init(&r);
+    rig_init_moving(&r, GATE_STATE_OPENING);
     rig_run(&r, GATE_STATE_OPENING, LEAD_MS);
     rig_command(&r, GATE_CMD_CLOSE);
     // The decoder keeps reporting OPENING until the stop is confirmed; that is not a reversal.
@@ -298,9 +313,10 @@ static void test_open_wrong_direction_stops_once(void)
         rig_command(&r, GATE_CMD_OPEN);
         rig_run(&r, GATE_STATE_CLOSED, REACTION_MS);
         rig_run(&r, GATE_STATE_UNKNOWN, SETTLE_MS);
-        rig_run(&r, GATE_STATE_CLOSING, PULSE_SPACING_MS);
+        const uint32_t closing_at = rig_elapsed(&r);
+        rig_run(&r, GATE_STATE_CLOSING, CONFIRM_RUN_MS);
         CHECK(r.pulses == 2u);
-        CHECK(r.pulse_at[1] == LEAD_MS + PULSE_SPACING_MS);
+        CHECK(r.pulse_at[1] == closing_at + CORROBORATED_AFTER_MS);
         check_done(&r, GATE_ERR_WRONG_DIRECTION);
         rig_run(&r, GATE_STATE_CLOSING, REACTION_MS);
         rig_run_lm(&r, GATE_STATE_NOT_CLOSED, GATE_MOTION_CLOSING, LONG_MS);
@@ -309,7 +325,7 @@ static void test_open_wrong_direction_stops_once(void)
     // From CLOSING: stop, open, the gate closes again: the reserved third pulse stops it.
     {
         rig_t r;
-        rig_init(&r);
+        rig_init_moving(&r, GATE_STATE_CLOSING);
         rig_run(&r, GATE_STATE_CLOSING, LEAD_MS);
         rig_command(&r, GATE_CMD_OPEN);
         rig_run(&r, GATE_STATE_CLOSING, REACTION_MS);
@@ -317,9 +333,10 @@ static void test_open_wrong_direction_stops_once(void)
         rig_run_lm(&r, GATE_STATE_NOT_CLOSED, GATE_MOTION_CLOSING, PULSE_SPACING_MS);
         CHECK(r.pulses == 2u);
         rig_run(&r, GATE_STATE_UNKNOWN, SETTLE_MS);
-        rig_run(&r, GATE_STATE_CLOSING, PULSE_SPACING_MS);
+        const uint32_t closing_at = rig_elapsed(&r);
+        rig_run(&r, GATE_STATE_CLOSING, CONFIRM_RUN_MS);
         CHECK(r.pulses == 3u);
-        CHECK(r.pulse_at[2] == LEAD_MS + 2u * PULSE_SPACING_MS);
+        CHECK(r.pulse_at[2] == closing_at + CORROBORATED_AFTER_MS);
         check_done(&r, GATE_ERR_WRONG_DIRECTION);
         rig_run(&r, GATE_STATE_CLOSING, LONG_MS);
         rig_run(&r, GATE_STATE_CLOSED, LONG_MS);
@@ -349,7 +366,7 @@ static void test_open_wrong_direction_stops_once(void)
         rig_run(&r, GATE_STATE_CLOSED, REACTION_MS);
         rig_run(&r, GATE_STATE_UNKNOWN, RECOGNIZE_MS);
         rig_run(&r, GATE_STATE_OPENING, TRAVEL_MS);
-        rig_run(&r, GATE_STATE_CLOSING, TICK_MS);
+        rig_run(&r, GATE_STATE_CLOSING, CONFIRM_RUN_MS);
         CHECK(r.pulses == 2u);
         check_done(&r, GATE_ERR_WRONG_DIRECTION);
         rig_run(&r, GATE_STATE_CLOSING, LONG_MS);
@@ -392,7 +409,7 @@ static void test_close_obstacle_before_closing_recognized(void)
     // After the stop pulse of an opening gate the decoder left OPENING and then reports it again.
     {
         rig_t r;
-        rig_init(&r);
+        rig_init_moving(&r, GATE_STATE_OPENING);
         rig_run(&r, GATE_STATE_OPENING, LEAD_MS);
         rig_command(&r, GATE_CMD_CLOSE);
         rig_run(&r, GATE_STATE_OPENING, SETTLE_MS);
@@ -411,7 +428,7 @@ static void test_close_obstacle_before_closing_recognized(void)
         rig_command(&r, GATE_CMD_CLOSE);
         rig_run_lm(&r, GATE_STATE_NOT_CLOSED, GATE_MOTION_CLOSING, REACTION_MS);
         rig_run(&r, GATE_STATE_UNKNOWN, RECOGNIZE_MS);
-        rig_run(&r, GATE_STATE_OPENING, REACTION_MS);
+        rig_run(&r, GATE_STATE_OPENING, CONFIRM_RUN_MS);
         rig_run(&r, GATE_STATE_UNKNOWN, SETTLE_MS);
         rig_run_lm(&r, GATE_STATE_NOT_CLOSED, GATE_MOTION_OPENING, PULSE_SPACING_MS);
         CHECK(r.pulses == 3u);
@@ -509,7 +526,7 @@ static void test_wall_button_during_close(void)
 static void test_open_reversed_by_stop_pulse_waits_for_stop(void)
 {
     rig_t r;
-    rig_init(&r);
+    rig_init_moving(&r, GATE_STATE_CLOSING);
     rig_run(&r, GATE_STATE_CLOSING, LEAD_MS);
     rig_command(&r, GATE_CMD_OPEN);
     rig_run(&r, GATE_STATE_CLOSING, REACTION_MS);
@@ -611,14 +628,15 @@ static void test_new_command_replaces_active(void)
     rig_run(&r, GATE_STATE_CLOSED, REACTION_MS);
     CHECK(gate_controller_busy(&r.ctl));
     rig_run(&r, GATE_STATE_UNKNOWN, SETTLE_MS);
-    rig_run(&r, GATE_STATE_OPENING, PULSE_SPACING_MS - SETTLE_MS);
+    const uint32_t opening_at = rig_elapsed(&r);
+    rig_run(&r, GATE_STATE_OPENING, CONFIRM_RUN_MS);
     CHECK(r.pulses == 2u);
-    CHECK(r.pulse_at[1] == LEAD_MS + PULSE_SPACING_MS);
+    CHECK(r.pulse_at[1] == opening_at + CORROBORATED_AFTER_MS);
     rig_run(&r, GATE_STATE_OPENING, REACTION_MS);
     rig_run(&r, GATE_STATE_UNKNOWN, SETTLE_MS);
     rig_run_lm(&r, GATE_STATE_NOT_CLOSED, GATE_MOTION_OPENING, PULSE_SPACING_MS);
     CHECK(r.pulses == 3u);
-    CHECK(r.pulse_at[2] == LEAD_MS + 2u * PULSE_SPACING_MS);
+    CHECK(r.pulse_at[2] == r.pulse_at[1] + PULSE_SPACING_MS);
     rig_run(&r, GATE_STATE_UNKNOWN, RECOGNIZE_MS);
     rig_run(&r, GATE_STATE_CLOSING, TRAVEL_MS);
     rig_run_lm(&r, GATE_STATE_CLOSED, GATE_MOTION_CLOSING, TICK_MS);
@@ -630,7 +648,7 @@ static void test_new_command_replaces_active(void)
 static void test_pending_pulse_holds_in_unknown(void)
 {
     rig_t r;
-    rig_init(&r);
+    rig_init_moving(&r, GATE_STATE_CLOSING);
     rig_run(&r, GATE_STATE_CLOSING, LEAD_MS);
     rig_command(&r, GATE_CMD_OPEN);
     rig_run(&r, GATE_STATE_CLOSING, REACTION_MS);
@@ -663,7 +681,7 @@ static void test_budget_is_per_command(void)
     rig_command(&r, GATE_CMD_CLOSE);
     rig_run_lm(&r, GATE_STATE_NOT_CLOSED, GATE_MOTION_CLOSING, REACTION_MS);
     rig_run(&r, GATE_STATE_UNKNOWN, RECOGNIZE_MS);
-    rig_run(&r, GATE_STATE_OPENING, REACTION_MS);
+    rig_run(&r, GATE_STATE_OPENING, CONFIRM_RUN_MS);
     rig_run(&r, GATE_STATE_UNKNOWN, SETTLE_MS);
     rig_run_lm(&r, GATE_STATE_NOT_CLOSED, GATE_MOTION_OPENING, PULSE_SPACING_MS);
     CHECK(r.pulses == 4u);
@@ -702,6 +720,58 @@ static void test_no_pulse_without_command(void)
     check_done(&r, GATE_ERR_NONE);
 }
 
+// A stop pulse on a gate whose motion was only just recognized waits until the motion is confirmed by
+// a later edge: the decoder can hold one reading of a gate that has already stopped.
+static void test_stop_pulse_waits_for_corroborated_motion(void)
+{
+    rig_t r;
+    rig_init(&r);
+    rig_run(&r, GATE_STATE_UNKNOWN, LEAD_MS);
+    const uint32_t recognized_at = rig_elapsed(&r);
+    rig_run(&r, GATE_STATE_CLOSING, TICK_MS);
+    rig_command(&r, GATE_CMD_OPEN);
+    rig_run(&r, GATE_STATE_CLOSING, CORROBORATED_AFTER_MS - 2u * TICK_MS);
+    CHECK(r.pulses == 0u);
+    CHECK(gate_controller_busy(&r.ctl));
+    rig_run(&r, GATE_STATE_CLOSING, 2u * TICK_MS);
+    CHECK(r.pulses == 1u);
+    CHECK(r.pulse_at[0] == recognized_at + CORROBORATED_AFTER_MS);
+}
+
+// Review C2 at the controller: CLOSE with a stale "closing" memory sends its first pulse, which really
+// closes the gate; an obstacle reversal then shows OPENING for less than the decoder hold time and the
+// gate stops. The opening was never confirmed, so no stop pulse: the command fails.
+static void test_unconfirmed_opening_after_reverse_pulse_gets_no_stop(void)
+{
+    rig_t r;
+    rig_init(&r);
+    rig_run_lm(&r, GATE_STATE_NOT_CLOSED, GATE_MOTION_CLOSING, LEAD_MS);
+    rig_command(&r, GATE_CMD_CLOSE);
+    rig_run_lm(&r, GATE_STATE_NOT_CLOSED, GATE_MOTION_CLOSING, REACTION_MS);
+    CHECK(r.pulses == 1u);
+    rig_run(&r, GATE_STATE_UNKNOWN, RECOGNIZE_MS);
+    rig_run(&r, GATE_STATE_OPENING, GATE_STEADY_AFTER_MS - TICK_MS);
+    rig_run_lm(&r, GATE_STATE_NOT_CLOSED, GATE_MOTION_CLOSING, LONG_MS);
+    check_done(&r, GATE_ERR_UNEXPECTED_STOP);
+    CHECK(r.pulses == 1u);
+}
+
+// The same for OPEN: closing that is never confirmed gets no stop pulse, the command still fails.
+static void test_unconfirmed_wrong_direction_gets_no_stop(void)
+{
+    rig_t r;
+    rig_init(&r);
+    rig_run(&r, GATE_STATE_CLOSED, LEAD_MS);
+    rig_command(&r, GATE_CMD_OPEN);
+    rig_run(&r, GATE_STATE_CLOSED, REACTION_MS);
+    CHECK(r.pulses == 1u);
+    rig_run(&r, GATE_STATE_UNKNOWN, SETTLE_MS);
+    rig_run(&r, GATE_STATE_CLOSING, GATE_STEADY_AFTER_MS - TICK_MS);
+    rig_run_lm(&r, GATE_STATE_NOT_CLOSED, GATE_MOTION_OPENING, LONG_MS);
+    check_done(&r, GATE_ERR_WRONG_DIRECTION);
+    CHECK(r.pulses == 1u);
+}
+
 int main(void)
 {
     const uint32_t starts[] = {0u, UINT32_MAX - WRAP_MARGIN_MS};
@@ -732,6 +802,9 @@ int main(void)
         RUN_TEST(test_budget_is_per_command);
         RUN_TEST(test_pulse_gap_and_budget);
         RUN_TEST(test_no_pulse_without_command);
+        RUN_TEST(test_stop_pulse_waits_for_corroborated_motion);
+        RUN_TEST(test_unconfirmed_opening_after_reverse_pulse_gets_no_stop);
+        RUN_TEST(test_unconfirmed_wrong_direction_gets_no_stop);
     }
     return MINITEST_RESULT();
 }

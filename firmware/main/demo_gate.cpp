@@ -131,8 +131,9 @@ void relay_out_feed_watchdogs()
     esp_task_wdt_reset();
 }
 
-// Same refusals as relay_out: no zero-length pulse, none while one is active, none long enough to reach
-// the model's "always open" mark.
+// Refusals like relay_out's: no zero-length pulse, none while one is active, none long enough to reach
+// the model's "always open" mark. The start-to-start spacing check of relay_out is not repeated here; the
+// controller already spaces its pulses.
 bool relay_out_pulse(uint32_t ms)
 {
     return ms > 0 && ms < NICE_SIM_ALWAYS_OPEN_MS && close_contact(ms);

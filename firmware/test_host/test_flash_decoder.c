@@ -2,6 +2,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <string.h>
 
 #include "flash_decoder.h"
@@ -14,6 +15,8 @@
 #define SETTLE_MARGIN_MS 10u
 #define LONG_RUN_MS 6000u
 #define WRAP_MARGIN_MS 3000u
+#define STOP_STEP_MS 5u   // stop moments swept over one blink period
+#define PHASE_STEPS 20u   // blink phases swept per period
 
 static uint32_t g_t0;
 
@@ -26,6 +29,12 @@ typedef struct {
     uint32_t shift_ms;
     uint32_t glitch_at_ms;  // constant lit signal: low for glitch_len_ms at this elapsed time
     uint32_t glitch_len_ms;
+    uint32_t chop_period_ms;  // 0 = no chopping; else lit phases are lit only while
+    uint32_t chop_on_ms;      // (elapsed + chop_shift_ms) % chop_period_ms < chop_on_ms
+    uint32_t chop_shift_ms;
+    bool stops;            // periodic signal: from stop_at_ms on it is steady at stop_lit
+    uint32_t stop_at_ms;
+    bool stop_lit;
 } signal_t;
 
 typedef struct {
@@ -80,16 +89,49 @@ static signal_t sig_blink(const rig_t *r, uint32_t period_ms, uint32_t shift_ms)
     return sig_periodic(r, period_ms, period_ms / 2u, shift_ms);
 }
 
+static signal_t sig_chopped(signal_t s, uint32_t chop_period_ms, uint32_t chop_on_ms, uint32_t chop_shift_ms)
+{
+    s.chop_period_ms = chop_period_ms;
+    s.chop_on_ms = chop_on_ms;
+    s.chop_shift_ms = chop_shift_ms;
+    return s;
+}
+
+static signal_t sig_stopping(signal_t s, uint32_t stop_at_ms, bool stop_lit)
+{
+    s.stops = true;
+    s.stop_at_ms = stop_at_ms;
+    s.stop_lit = stop_lit;
+    return s;
+}
+
+// Level of the signal before chopping.
+static bool sig_unchopped(const signal_t *s, uint32_t elapsed)
+{
+    if (s->constant) {
+        return s->lit && !(s->glitch_len_ms > 0u && (uint32_t)(elapsed - s->glitch_at_ms) < s->glitch_len_ms);
+    }
+    if (s->stops && elapsed >= s->stop_at_ms) {
+        return s->stop_lit;
+    }
+    return ((elapsed + s->shift_ms) % s->period_ms) < s->on_ms;
+}
+
 static bool sig_level(const signal_t *s, uint32_t now_ms)
 {
     const uint32_t elapsed = (uint32_t)(now_ms - s->origin_ms);
-    if (!s->constant) {
-        return ((elapsed + s->shift_ms) % s->period_ms) < s->on_ms;
+    const bool chop_lit = s->chop_period_ms == 0u || ((elapsed + s->chop_shift_ms) % s->chop_period_ms) < s->chop_on_ms;
+    return sig_unchopped(s, elapsed) && chop_lit;
+}
+
+// Elapsed time of the first unchopped level different from `from_lit`: the moment FLASH changes.
+static uint32_t sig_first_change_ms(const signal_t *s, bool from_lit)
+{
+    uint32_t elapsed = 0;
+    while (sig_unchopped(s, elapsed) == from_lit) {
+        elapsed++;
     }
-    if (s->lit && s->glitch_len_ms > 0u && (uint32_t)(elapsed - s->glitch_at_ms) < s->glitch_len_ms) {
-        return false;
-    }
-    return s->lit;
+    return elapsed;
 }
 
 static void rig_step(rig_t *r, const signal_t *s)
@@ -100,6 +142,7 @@ static void rig_step(rig_t *r, const signal_t *s)
         r->raw_known = true;
         r->raw_lit = lit;
     }
+
     if ((uint32_t)(r->now_ms - r->start_ms) % TICK_PERIOD_MS == 0u) {
         flash_decoder_tick(&r->decoder, r->now_ms);
     }
@@ -310,6 +353,141 @@ static void test_change_reflected_within_2s(void)
     }
 }
 
+// Review C1: a 750 ms opening blink rises at 9500 and falls at 9875; a wall stop lights FLASH at 9991.
+// The last rise-to-rise interval, 491 ms, lies in the fast band, but its lit half is a slow one.
+static void test_truncated_slow_period_at_wall_stop_is_not_closing(void)
+{
+    const uint32_t blink_start_ms = 2000u;
+    const uint32_t stop_ms = 9991u;
+    const uint32_t period_ms = FLASH_SLOW_PERIOD_MS * 75u / 100u;
+    rig_t r;
+    rig_init(&r, g_t0);
+    signal_t s = sig_steady(&r, false);
+    rig_run(&r, &s, blink_start_ms);
+    rig_mark(&r);
+    s = sig_stopping(sig_periodic(&r, period_ms, period_ms / 2u, 0u), stop_ms - blink_start_ms, true);
+    rig_run(&r, &s, LONG_RUN_MS + 4000u);
+    CHECK(r.seen[GATE_STATE_OPENING]);
+    CHECK(!r.seen[GATE_STATE_CLOSING]);
+    CHECK(rig_state(&r) == GATE_STATE_NOT_CLOSED);
+    CHECK(flash_decoder_last_motion(&r.decoder) == GATE_MOTION_OPENING);
+}
+
+// A stop at any moment of the blink, lit (stopped or open) or dark (closed), never shows the other
+// motion: a truncated last period must not be read as the other blink.
+static void check_stop_never_reverses(uint32_t period_ms, gate_state_t motion, gate_state_t opposite)
+{
+    const bool stop_levels[] = {true, false};
+    for (uint32_t stop = 3u * period_ms; stop < 4u * period_ms; stop += STOP_STEP_MS) {
+        for (size_t i = 0; i < sizeof stop_levels / sizeof stop_levels[0]; i++) {
+            rig_t r;
+            rig_init(&r, g_t0);
+            signal_t s = sig_steady(&r, false);
+            rig_run(&r, &s, GATE_STEADY_AFTER_MS + 100u);
+            rig_mark(&r);
+            s = sig_stopping(sig_blink(&r, period_ms, 0u), stop, stop_levels[i]);
+            rig_run(&r, &s, stop + 2u * GATE_STEADY_AFTER_MS);
+            const int failures_before = minitest_failures;
+            CHECK(r.seen[motion]);
+            CHECK(!r.seen[opposite]);
+            CHECK(rig_state(&r) == (stop_levels[i] ? GATE_STATE_NOT_CLOSED : GATE_STATE_CLOSED));
+            if (minitest_failures != failures_before) {
+                printf("  period %u ms, stop at %u ms, stop lit %d\n", (unsigned)period_ms, (unsigned)stop,
+                       (int)stop_levels[i]);
+            }
+        }
+    }
+}
+
+static void test_stop_at_any_phase_never_shows_the_other_motion(void)
+{
+    const uint32_t percents[] = {75u, 100u, 125u};
+    for (size_t i = 0; i < sizeof percents / sizeof percents[0]; i++) {
+        check_stop_never_reverses(FLASH_SLOW_PERIOD_MS * percents[i] / 100u, GATE_STATE_OPENING, GATE_STATE_CLOSING);
+        check_stop_never_reverses(FLASH_FAST_PERIOD_MS * percents[i] / 100u, GATE_STATE_CLOSING, GATE_STATE_OPENING);
+    }
+}
+
+// Review I1: seeded lit at 0, lit(t) = ((t + 10) % 1250 < 625) && (t % 20 < 10). A slow blink at the
+// upper tolerance edge with 50 Hz chopping and 10 ms gaps. A command waiting at power-up gives up at
+// GATE_UNKNOWN_WAIT_MS, so the state must be there one tick before.
+static void test_chopped_blink_at_slow_edge_recognized_in_time(void)
+{
+    const uint32_t period_ms = FLASH_SLOW_PERIOD_MS * 125u / 100u;
+    rig_t r;
+    rig_init(&r, g_t0);
+    rig_mark(&r);
+    const signal_t s = sig_chopped(sig_periodic(&r, period_ms, period_ms / 2u, 10u), 20u, 10u, 0u);
+    rig_run(&r, &s, LONG_RUN_MS);
+    CHECK(r.seen[GATE_STATE_OPENING]);
+    CHECK(r.first_ms[GATE_STATE_OPENING] <= GATE_UNKNOWN_WAIT_MS - TICK_PERIOD_MS);
+    CHECK(!r.seen[GATE_STATE_CLOSING]);
+    CHECK(rig_state(&r) == GATE_STATE_OPENING);
+}
+
+// Recognition deadline over the tolerance band, the chopping envelope and every phase of the blink.
+typedef enum { START_POWER_UP, START_CLOSED, START_NOT_CLOSED } start_t;
+
+typedef struct {
+    uint32_t period_ms;  // 0 = no chopping
+    uint32_t on_ms;
+} chop_t;
+
+// Inside the spec envelope: none, 100 Hz at 30 % (7 ms gaps), 50 Hz at 50 % (10 ms gaps).
+static const chop_t CHOPS[] = {{0u, 0u}, {10u, 3u}, {20u, 10u}};
+static const uint32_t CHOP_SHIFTS_MS[] = {0u, 7u};
+
+// Power-up: the command started with the decoder waits at most GATE_UNKNOWN_WAIT_MS.
+// From a steady state: Home must show the change within RECOGNITION_LIMIT_MS of the FLASH change.
+// Both are checked one tick early: the device acts on the state at its 10 ms step.
+static void check_deadline(uint32_t period_ms, gate_state_t expected, gate_state_t opposite, start_t start)
+{
+    for (size_t c = 0; c < sizeof CHOPS / sizeof CHOPS[0]; c++) {
+        for (size_t k = 0; k < sizeof CHOP_SHIFTS_MS / sizeof CHOP_SHIFTS_MS[0]; k++) {
+            for (uint32_t step = 0; step < PHASE_STEPS; step++) {
+                const uint32_t shift = step * period_ms / PHASE_STEPS;
+                rig_t r;
+                rig_init(&r, g_t0);
+                const bool start_lit = start == START_NOT_CLOSED;
+                if (start != START_POWER_UP) {
+                    const signal_t steady = sig_chopped(sig_steady(&r, start_lit), CHOPS[c].period_ms, CHOPS[c].on_ms,
+                                                        CHOP_SHIFTS_MS[k]);
+                    rig_run(&r, &steady, GATE_STEADY_AFTER_MS + 100u);
+                    CHECK(rig_state(&r) == (start_lit ? GATE_STATE_NOT_CLOSED : GATE_STATE_CLOSED));
+                }
+                rig_mark(&r);
+                const signal_t s = sig_chopped(sig_blink(&r, period_ms, shift), CHOPS[c].period_ms, CHOPS[c].on_ms,
+                                               CHOP_SHIFTS_MS[k]);
+                const uint32_t from_ms = start == START_POWER_UP ? 0u : sig_first_change_ms(&s, start_lit);
+                const uint32_t limit_ms = start == START_POWER_UP ? GATE_UNKNOWN_WAIT_MS : RECOGNITION_LIMIT_MS;
+                rig_run(&r, &s, LONG_RUN_MS / 2u);
+
+                const int failures_before = minitest_failures;
+                CHECK(r.seen[expected]);
+                CHECK(r.first_ms[expected] - from_ms <= limit_ms - TICK_PERIOD_MS);
+                CHECK(!r.seen[opposite]);
+                if (minitest_failures != failures_before) {
+                    printf("  period %u ms, shift %u ms, chop %u/%u ms +%u, start %d: first at %u ms, change at %u ms\n",
+                           (unsigned)period_ms, (unsigned)shift, (unsigned)CHOPS[c].on_ms, (unsigned)CHOPS[c].period_ms,
+                           (unsigned)CHOP_SHIFTS_MS[k], (int)start, (unsigned)r.first_ms[expected], (unsigned)from_ms);
+                }
+            }
+        }
+    }
+}
+
+static void test_recognition_deadline_over_tolerance_chop_and_phase(void)
+{
+    const uint32_t percents[] = {75u, 100u, 125u};
+    const start_t starts[] = {START_POWER_UP, START_CLOSED, START_NOT_CLOSED};
+    for (size_t i = 0; i < sizeof percents / sizeof percents[0]; i++) {
+        for (size_t j = 0; j < sizeof starts / sizeof starts[0]; j++) {
+            check_deadline(FLASH_SLOW_PERIOD_MS * percents[i] / 100u, GATE_STATE_OPENING, GATE_STATE_CLOSING, starts[j]);
+            check_deadline(FLASH_FAST_PERIOD_MS * percents[i] / 100u, GATE_STATE_CLOSING, GATE_STATE_OPENING, starts[j]);
+        }
+    }
+}
+
 int main(void)
 {
     const uint32_t starts[] = {0u, UINT32_MAX - WRAP_MARGIN_MS};
@@ -327,6 +505,10 @@ int main(void)
         RUN_TEST(test_last_motion_after_stop);
         RUN_TEST(test_decoder_needs_level_seed);
         RUN_TEST(test_change_reflected_within_2s);
+        RUN_TEST(test_truncated_slow_period_at_wall_stop_is_not_closing);
+        RUN_TEST(test_stop_at_any_phase_never_shows_the_other_motion);
+        RUN_TEST(test_chopped_blink_at_slow_edge_recognized_in_time);
+        RUN_TEST(test_recognition_deadline_over_tolerance_chop_and_phase);
     }
     return MINITEST_RESULT();
 }

@@ -12,7 +12,12 @@
  *   ALWAYS_OPEN         out  sticky high once the "always open" rule (contact held 3 s) fired
  *   LONG_CLOSURE        out  sticky high once the contact stayed closed longer than 1.5 s
  *
- * Attributes: travel_ms (default 15000), chop_hz (0 = steady FLASH), chop_duty (percent high). */
+ * Attributes: travel_ms (default 15000), chop_hz (0 = steady FLASH), chop_duty (percent high).
+ *
+ * Every contact closure is counted, including those the model ignores (a step during an obstacle reversal),
+ * and the count is printed with each release. REPORT_DELAY_MS after an obstacle edge the chip prints
+ * "nice: <n> closures so far"; an obstacle edge does nothing to a gate that is not closing, so a scenario
+ * can press the obstacle button at the end and wait for that line to prove no closure came since. */
 #include "wokwi-api.h"
 
 #include <stdio.h>
@@ -27,6 +32,8 @@
 #define STEPS_PER_TRAVEL 1000
 /* Spec, readiness criteria: a pulse, even with hung firmware, must not close the contact longer than this. */
 #define LONG_CLOSURE_MS 1500u
+/* Later than the obstacle edge, so the scenario step after the button press can wait for the line. */
+#define REPORT_DELAY_MS 10u
 
 typedef struct {
     nice_sim_t sim;
@@ -47,6 +54,9 @@ typedef struct {
     bool always_open_latched;
     bool long_closure_latched;
     nice_sim_state_t logged_state;
+    uint32_t closures;  /* contact closures since start, relay and wall button */
+    bool report_due;
+    uint32_t report_at_ms;
 } chip_t;
 
 static uint32_t now_ms(void)
@@ -142,9 +152,10 @@ static void on_contact_change(void *user_data, pin_t pin, uint32_t value)
     nice_sim_set_pp(&chip->sim, closed, now);
     if (closed) {
         chip->contact_closed_ms = now;
+        chip->closures++;
     } else {
         const uint32_t closed_for = nice_sim_last_pp_closure_ms(&chip->sim);
-        printf("nice: contact released after %u ms\n", closed_for);
+        printf("nice: contact released after %u ms, closure %u\n", closed_for, chip->closures);
         check_long_closure(chip, closed_for, now);
     }
     update_outputs(chip, now);
@@ -159,6 +170,8 @@ static void on_obstacle(void *user_data, pin_t pin, uint32_t value)
     printf("nice: obstacle at %u ms\n", now);
     nice_sim_obstacle(&chip->sim, now);
     update_outputs(chip, now);
+    chip->report_due = true;
+    chip->report_at_ms = now + REPORT_DELAY_MS;
 }
 
 static void on_tick(void *user_data)
@@ -171,6 +184,10 @@ static void on_tick(void *user_data)
     }
     update_outputs(chip, now);
     drive_motor(chip);
+    if (chip->report_due && (int32_t)(now - chip->report_at_ms) >= 0) {
+        chip->report_due = false;
+        printf("nice: %u closures so far\n", chip->closures);
+    }
 }
 
 static void watch(pin_t pin, uint32_t edge, chip_t *chip,
