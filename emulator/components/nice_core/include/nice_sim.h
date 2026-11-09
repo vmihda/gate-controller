@@ -9,6 +9,10 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #define NICE_SIM_DEFAULT_TRAVEL_MS 15000u
 /* Contact held 3000 ms or longer means "always open". Nice documents "longer than 3 s"; this oracle fires at
  * the 3000 ms mark, the conservative side for checking the hardware limit. */
@@ -62,5 +66,9 @@ nice_sim_state_t nice_sim_state(const nice_sim_t *s);
 uint32_t nice_sim_last_pp_closure_ms(const nice_sim_t *s);
 /* True once the "always open" rule fired; the bench must never trigger it. */
 bool nice_sim_always_open_seen(const nice_sim_t *s);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif /* NICE_SIM_H */

@@ -1,17 +1,23 @@
 set(srcs
     "app_main.cpp"
     "boot_button.cpp"
-    "flash_in.cpp"
     "gate_task.cpp"
-    "relay_out.cpp"
     "status_led.cpp"
 )
 
 set(requires console esp_driver_gpio esp_driver_rmt esp_hal_wdt esp_hw_support esp_timer nvs_flash gate_core)
 
 # Kconfig values are known here in the normal pass, so sources may depend on them.
+# GATE_DEMO builds demo_gate.cpp in place of flash_in.cpp and relay_out.cpp (see demo_gate.h).
+if(CONFIG_GATE_DEMO)
+    list(APPEND srcs "demo_gate.cpp")
+else()
+    list(APPEND srcs "flash_in.cpp" "relay_out.cpp")
+endif()
 if(CONFIG_GATE_SIM)
     list(APPEND srcs "sim_console.cpp")
+else()
+    list(APPEND srcs "matter_app.cpp" "setup_code.cpp")
 endif()
 
 # REQUIRES are expanded before sdkconfig is loaded, so they follow the build property set by the

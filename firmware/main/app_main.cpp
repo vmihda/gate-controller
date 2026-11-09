@@ -17,6 +17,11 @@
 
 #if CONFIG_GATE_SIM
 #include "sim_console.h"
+#else
+#include "matter_app.h"
+#endif
+#if CONFIG_GATE_DEMO
+#include "demo_gate.h"
 #endif
 
 namespace {
@@ -58,20 +63,31 @@ void log_reset_reason()
     }
 }
 
-// Long BOOT press. Task 10 replaces the restart with the Matter factory reset.
+// Long BOOT press. GATE_SIM has no Matter state to erase and only restarts.
 void factory_reset_with_signal()
 {
     ESP_LOGW(TAG, "Factory reset");
     status_led_set_resetting();
     vTaskDelay(reset_signal_time);
+#if CONFIG_GATE_SIM
     esp_restart();
+#else
+    matter_app_factory_reset();
+#endif
 }
+
+// Short BOOT press: the wall button of the simulated gate in the demo build, else the LED shows the state.
+#if CONFIG_GATE_DEMO
+constexpr boot_button_callback_t short_press = demo_gate_press_wall_button;
+#else
+constexpr boot_button_callback_t short_press = status_led_show_for_a_moment;
+#endif
 
 }  // namespace
 
 extern "C" void app_main()
 {
-    // First of all: D1 low and owned by relay_out.
+    // First of all: D1 low and owned by relay_out (the demo build has no relay, see demo_gate.h).
     ESP_ERROR_CHECK(relay_out_init());
     log_reset_reason();
     ESP_ERROR_CHECK(nvs_flash_init());
@@ -82,10 +98,12 @@ extern "C" void app_main()
     ESP_ERROR_CHECK(gate_task_start(sim_console_report));
     status_led_set_network(true, true);
 #else
-#error "Only the GATE_SIM build exists so far; Matter comes with Task 8"
+    // Matter first, so the gate task's first status already has the endpoint to go to.
+    ESP_ERROR_CHECK(matter_app_start(gate_task_command));
+    ESP_ERROR_CHECK(gate_task_start(matter_app_publish));
 #endif
     ESP_ERROR_CHECK(status_led_start());
-    ESP_ERROR_CHECK(boot_button_start(status_led_show_for_a_moment, factory_reset_with_signal));
+    ESP_ERROR_CHECK(boot_button_start(short_press, factory_reset_with_signal));
 #if CONFIG_GATE_SIM
     ESP_ERROR_CHECK(sim_console_start());
 #endif

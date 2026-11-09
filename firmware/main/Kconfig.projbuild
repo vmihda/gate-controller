@@ -34,4 +34,21 @@ menu "Gate controller"
 
     endchoice
 
+    config GATE_SETUP_PASSCODE
+        int "Matter setup passcode of this unit"
+        depends on !GATE_SIM
+        range 0 99999998
+        default 0
+        help
+            Set in the settings file of this unit, firmware/units/<unit>.defaults (template:
+            units/unit.defaults.example). 0 means not set, and the build stops.
+
+    config GATE_SETUP_DISCRIMINATOR
+        int "Matter discriminator of this unit"
+        depends on !GATE_SIM
+        range 0 4095
+        default 0
+        help
+            Set in the same settings file as GATE_SETUP_PASSCODE.
+
 endmenu

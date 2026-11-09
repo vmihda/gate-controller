@@ -1,0 +1,458 @@
+#include "matter_app.h"
+
+#include <atomic>
+#include <cstdint>
+
+#include <app/server/Server.h>
+#include <esp_log.h>
+#include <esp_matter.h>
+#include <esp_system.h>
+#include <freertos/FreeRTOS.h>
+#include <platform/CHIPDeviceLayer.h>
+#include <sdkconfig.h>
+
+#include "gate_task.h"
+#include "gate_view.h"
+#include "setup_code.h"
+#include "status_led.h"
+
+#if CONFIG_GATE_ENDPOINT_CLOSURE
+#include <clusters/closure_control/integration.h>
+#elif CONFIG_GATE_ENDPOINT_WINDOW_COVERING
+#include <app-common/zap-generated/attributes/Accessors.h>
+#include <app/clusters/window-covering-server/WindowCoveringCluster.h>
+#elif CONFIG_GATE_ENDPOINT_DOOR_LOCK
+#include <app/clusters/door-lock-server/door-lock-server.h>
+#endif
+
+#if CONFIG_GATE_ENDPOINT_CLOSURE && !CONFIG_SUPPORT_CLOSURE_CONTROL_CLUSTER
+#error "The Closure endpoint needs CONFIG_SUPPORT_CLOSURE_CONTROL_CLUSTER (sdkconfig.matter)"
+#endif
+#if CONFIG_GATE_ENDPOINT_WINDOW_COVERING && !CONFIG_SUPPORT_WINDOW_COVERING_CLUSTER
+#error "The Window Covering endpoint needs CONFIG_SUPPORT_WINDOW_COVERING_CLUSTER (sdkconfig.window-covering)"
+#endif
+#if CONFIG_GATE_ENDPOINT_DOOR_LOCK && !CONFIG_SUPPORT_DOOR_LOCK_CLUSTER
+#error "The Door Lock endpoint needs CONFIG_SUPPORT_DOOR_LOCK_CLUSTER (sdkconfig.door-lock)"
+#endif
+
+using namespace esp_matter;
+using chip::app::DataModel::Nullable;
+using Status = chip::Protocols::InteractionModel::Status;
+
+namespace {
+
+const char *const TAG = "matter_app";
+
+matter_command_handler s_on_command = nullptr;
+uint16_t s_endpoint = 0;
+
+// Newest status from the gate task, handed to the Matter task.
+portMUX_TYPE s_pending_lock = portMUX_INITIALIZER_UNLOCKED;
+gate_status_t s_pending = {GATE_STATE_UNKNOWN, false, GATE_ERR_NONE};
+std::atomic<bool> s_started{false};
+std::atomic<bool> s_apply_scheduled{false};
+
+// Matter task only.
+gate_view_t s_view{};                     // folded from every applied status
+gate_error_t s_shown_error = GATE_ERR_NONE;  // the error the endpoint shows: tells a new error from a shown one
+
+void command_from_home(gate_cmd_t cmd)
+{
+    ESP_LOGI(TAG, "command from Home: %s", cmd == GATE_CMD_OPEN ? "open" : "close");
+    s_on_command(cmd);
+}
+
+// ============================================================================================================
+// Closure (device type 0x0230), Closure Control cluster 0x0104, feature Positioning only.
+// Attributes (zzz_generated/app-common/clusters/ClosureControl/AttributeIds.h): MainState 0x0001,
+// CurrentErrorList 0x0002, OverallCurrentState 0x0003, OverallTargetState 0x0004. The cluster object
+// (app/clusters/closure-control-server/ClosureControlCluster.h) owns them; the endpoint is driven through it.
+// ============================================================================================================
+#if CONFIG_GATE_ENDPOINT_CLOSURE
+namespace ClosureControl = chip::app::Clusters::ClosureControl;
+
+// ClosureErrorEnum (ClosureControl/Enums.h): the Nice obstacle reversal is "physically blocked"; every other
+// failed command (no reaction, wrong direction, unexpected stop, travel timeout, unknown state) is
+// "internal interference".
+ClosureControl::ClosureErrorEnum closure_error(gate_error_t error)
+{
+    return error == GATE_ERR_OBSTACLE ? ClosureControl::ClosureErrorEnum::kPhysicallyBlocked
+                                      : ClosureControl::ClosureErrorEnum::kInternalInterference;
+}
+
+class closure_delegate final : public ClosureControl::ClosureControlClusterDelegate {
+public:
+    // The gate has no stop command (spec, "Команды"): Stop is answered UNSUPPORTED_COMMAND and the gate
+    // goes on. The cluster lists Stop as accepted, because Positioning without Instantaneous requires it.
+    Status HandleStopCommand() override { return Status::UnsupportedCommand; }
+
+    Status HandleMoveToCommand(const chip::Optional<ClosureControl::TargetPositionEnum> &position,
+                               const chip::Optional<bool> &, const chip::Optional<chip::app::Clusters::Globals::ThreeLevelAutoEnum> &)
+        override
+    {
+        if (!position.HasValue()) {
+            return Status::InvalidCommand;
+        }
+        switch (position.Value()) {
+        case ClosureControl::TargetPositionEnum::kMoveToFullyOpen:
+            command_from_home(GATE_CMD_OPEN);
+            return Status::Success;
+        case ClosureControl::TargetPositionEnum::kMoveToFullyClosed:
+            command_from_home(GATE_CMD_CLOSE);
+            return Status::Success;
+        default:
+            return Status::ConstraintError;
+        }
+    }
+
+    Status HandleCalibrateCommand() override { return Status::UnsupportedCommand; }
+    bool IsReadyToMove() override { return true; }
+    chip::ElapsedS GetCalibrationCountdownTime() override { return 0; }
+    chip::ElapsedS GetMovingCountdownTime() override { return 0; }
+    chip::ElapsedS GetWaitingForMotionCountdownTime() override { return 0; }
+};
+
+closure_delegate s_closure_delegate;
+
+endpoint_t *create_gate_endpoint(node_t *node)
+{
+    endpoint::closure::config_t config;
+    config.closure_control.feature_flags = cluster::closure_control::feature::positioning::get_id();
+    config.closure_control.delegate = &s_closure_delegate;
+    return endpoint::closure::create(node, &config, ENDPOINT_FLAG_NONE, nullptr);
+}
+
+ClosureControl::CurrentPositionEnum closure_position(gate_position_t position)
+{
+    return position == GATE_POSITION_CLOSED ? ClosureControl::CurrentPositionEnum::kFullyClosed
+                                            : ClosureControl::CurrentPositionEnum::kFullyOpened;
+}
+
+ClosureControl::TargetPositionEnum closure_target(gate_position_t position)
+{
+    return position == GATE_POSITION_CLOSED ? ClosureControl::TargetPositionEnum::kMoveToFullyClosed
+                                            : ClosureControl::TargetPositionEnum::kMoveToFullyOpen;
+}
+
+// MainState: Moving while the gate moves or a command runs, else Stopped. A new error goes into
+// CurrentErrorList, which also sends the OperationalError event and sets MainState to Error; MainState then
+// returns to Stopped, because the cluster refuses MoveTo in the Error state and Home must be able to send the
+// next command. The list stays filled until the next command starts. Returns false before the cluster exists.
+bool show(const gate_view_t &view, gate_error_t shown_error)
+{
+    ClosureControl::ClosureControlCluster *const cluster = ClosureControl::GetClusterInstance(s_endpoint);
+    if (cluster == nullptr) {
+        return false;
+    }
+
+    // UNKNOWN only before the first recognized state: null, and the cluster refuses MoveTo until then.
+    Nullable<ClosureControl::GenericOverallCurrentState> current;
+    if (view.position != GATE_POSITION_UNKNOWN) {
+        // SecureState: closed. Without MotionLatching, the cluster accepts true only for kFullyClosed.
+        current.SetNonNull(ClosureControl::GenericOverallCurrentState(
+            chip::MakeOptional(chip::app::DataModel::MakeNullable(closure_position(view.position))), chip::NullOptional,
+            chip::NullOptional, chip::app::DataModel::MakeNullable(view.position == GATE_POSITION_CLOSED)));
+    }
+    CHIP_ERROR err = cluster->SetOverallCurrentState(current);
+
+    gate_position_t target = GATE_POSITION_UNKNOWN;
+    if (err == CHIP_NO_ERROR && gate_view_target(&view, &target)) {
+        Nullable<ClosureControl::GenericOverallTargetState> overall_target;
+        if (target != GATE_POSITION_UNKNOWN) {
+            overall_target.SetNonNull(ClosureControl::GenericOverallTargetState(
+                chip::MakeOptional(chip::app::DataModel::MakeNullable(closure_target(target)))));
+        }
+        err = cluster->SetOverallTargetState(overall_target);
+    }
+
+    if (err == CHIP_NO_ERROR && view.error != shown_error) {
+        cluster->ClearCurrentErrorList();
+        if (view.error != GATE_ERR_NONE) {
+            err = cluster->AddErrorToCurrentErrorList(closure_error(view.error));
+        }
+    }
+    if (err == CHIP_NO_ERROR) {
+        err = cluster->SetMainState(gate_view_active(&view) ? ClosureControl::MainStateEnum::kMoving
+                                                            : ClosureControl::MainStateEnum::kStopped);
+    }
+    if (err != CHIP_NO_ERROR) {
+        ESP_LOGE(TAG, "Closure update failed: %" CHIP_ERROR_FORMAT, err.Format());
+    }
+    return true;
+}
+
+// ============================================================================================================
+// Window Covering (device type 0x0202), Window Covering cluster 0x0102, features Lift and PositionAwareLift.
+// Attributes (zzz_generated/app-common/clusters/WindowCovering/AttributeIds.h): OperationalStatus 0x000A,
+// TargetPositionLiftPercent100ths 0x000B, CurrentPositionLiftPercent100ths 0x000E, SafetyStatus 0x001A.
+// Percent100ths: 0 is fully open, 10000 fully closed. OperationalStatus is computed by the SDK from target
+// against current (WindowCoveringCluster.cpp, PostAttributeChange): moving while they differ.
+// ============================================================================================================
+#elif CONFIG_GATE_ENDPOINT_WINDOW_COVERING
+namespace WindowCovering = chip::app::Clusters::WindowCovering;
+
+class window_covering_delegate final : public WindowCovering::WindowCoveringDelegate {
+public:
+    // UpOrOpen, DownOrClose and GoToLiftPercentage set TargetPositionLiftPercent100ths first. Fully closed
+    // is "close"; any other target is "open", because the gate has no partial position.
+    CHIP_ERROR HandleMovement(WindowCovering::WindowCoveringType type) override
+    {
+        if (type != WindowCovering::WindowCoveringType::Lift) {
+            return CHIP_NO_ERROR;
+        }
+        WindowCovering::NPercent100ths target;
+        if (WindowCovering::Attributes::TargetPositionLiftPercent100ths::Get(mEndpoint, target) != Status::Success ||
+            target.IsNull()) {
+            return CHIP_ERROR_INCORRECT_STATE;
+        }
+        command_from_home(target.Value() >= WC_PERCENT100THS_MAX_CLOSED ? GATE_CMD_CLOSE : GATE_CMD_OPEN);
+        return CHIP_NO_ERROR;
+    }
+
+    // The gate has no stop command: StopMotion is ignored. The SDK always answers it SUCCESS; IN_PROGRESS
+    // keeps it from resetting the target to the current position (WindowCoveringCluster.cpp,
+    // emberAfWindowCoveringClusterStopMotionCallback).
+    CHIP_ERROR HandleStopMotion() override { return CHIP_ERROR_IN_PROGRESS; }
+};
+
+window_covering_delegate s_window_covering_delegate;
+
+endpoint_t *create_gate_endpoint(node_t *node)
+{
+    endpoint::window_covering::config_t config(chip::to_underlying(WindowCovering::EndProductType::kRollerShutter));
+    auto &wc = config.window_covering;
+    wc.feature_flags = cluster::window_covering::feature::lift::get_id() |
+                       cluster::window_covering::feature::position_aware_lift::get_id();
+    wc.type = chip::to_underlying(WindowCovering::Type::kShutter);
+    wc.config_status = chip::to_underlying(WindowCovering::ConfigStatus::kOperational) |
+                       chip::to_underlying(WindowCovering::ConfigStatus::kLiftPositionAware);
+    wc.delegate = &s_window_covering_delegate;
+    endpoint_t *const endpoint = endpoint::window_covering::create(node, &config, ENDPOINT_FLAG_NONE, nullptr);
+    if (endpoint == nullptr) {
+        return nullptr;
+    }
+    // SafetyStatus is optional; it carries the command error.
+    cluster_t *const cluster = cluster::get(endpoint, WindowCovering::Id);
+    if (cluster == nullptr || cluster::window_covering::attribute::create_safety_status(cluster, 0) == nullptr) {
+        return nullptr;
+    }
+    s_window_covering_delegate.SetEndpoint(endpoint::get_id(endpoint));
+    return endpoint;
+}
+
+WindowCovering::NPercent100ths lift_percent100ths(gate_position_t position)
+{
+    WindowCovering::NPercent100ths value;
+    if (position != GATE_POSITION_UNKNOWN) {
+        value.SetNonNull(position == GATE_POSITION_CLOSED ? WC_PERCENT100THS_MAX_CLOSED : WC_PERCENT100THS_MIN_OPEN);
+    }
+    return value;
+}
+
+// SafetyStatus bits (WindowCovering/Enums.h): the Nice obstacle reversal is ObstacleDetected 0x0020, every
+// other failed command PositionFailure 0x0008. Cleared to 0 when the next command starts.
+chip::BitMask<WindowCovering::SafetyStatus> safety_status(gate_error_t error)
+{
+    chip::BitMask<WindowCovering::SafetyStatus> status;
+    if (error == GATE_ERR_OBSTACLE) {
+        status.Set(WindowCovering::SafetyStatus::kObstacleDetected);
+    } else if (error != GATE_ERR_NONE) {
+        status.Set(WindowCovering::SafetyStatus::kPositionFailure);
+    }
+    return status;
+}
+
+// The target goes first, so the SDK computes OperationalStatus from the new target and the new position.
+bool show(const gate_view_t &view, gate_error_t)
+{
+    gate_position_t target = GATE_POSITION_UNKNOWN;
+    if (gate_view_target(&view, &target)) {
+        WindowCovering::Attributes::TargetPositionLiftPercent100ths::Set(s_endpoint, lift_percent100ths(target));
+    }
+    // Only the Percent100ths position: WindowCovering::LiftPositionSet would also write the absolute and the
+    // percent position, which this endpoint does not have.
+    WindowCovering::Attributes::CurrentPositionLiftPercent100ths::Set(s_endpoint, lift_percent100ths(view.position));
+    // The attribute accessor, not WindowCovering::SafetyStatusSet: the SDK header declares that one with a
+    // const reference but defines it with a non-const one, so the declared function does not link.
+    WindowCovering::Attributes::SafetyStatus::Set(s_endpoint, safety_status(view.error));
+    return true;
+}
+
+// ============================================================================================================
+// Door Lock (device type 0x000A), Door Lock cluster 0x0101, no optional features.
+// Attributes (zzz_generated/app-common/clusters/DoorLock/AttributeIds.h): LockState 0x0000; event
+// DoorLockAlarm 0x0000 (EventIds.h). Closed is Locked, open is Unlocked. The lock has no moving state, so
+// LockState keeps the last stationary state while the gate moves.
+// ============================================================================================================
+#elif CONFIG_GATE_ENDPOINT_DOOR_LOCK
+namespace DoorLock = chip::app::Clusters::DoorLock;
+
+endpoint_t *create_gate_endpoint(node_t *node)
+{
+    endpoint::door_lock::config_t config;
+    config.door_lock.lock_state = nullable<uint8_t>();  // unknown until the first recognized state, not NotFullyLocked
+    config.door_lock.lock_type = chip::to_underlying(DoorLock::DlLockType::kOther);
+    config.door_lock.actuator_enabled = true;
+    config.door_lock.operating_mode = chip::to_underlying(DoorLock::OperatingModeEnum::kNormal);
+    // A set bit marks an unsupported mode: Normal and NoRemoteLockUnlock (both mandatory) are clear.
+    config.door_lock.supported_operating_modes = 0xFFF6;
+    return endpoint::door_lock::create(node, &config, ENDPOINT_FLAG_NONE, nullptr);
+}
+
+// A new command error sends one DoorLockAlarm event with AlarmCode LockJammed (DoorLock/Enums.h,
+// AlarmCodeEnum 0x00). An event cannot be withdrawn, so there is nothing to clear at the next command.
+bool show(const gate_view_t &view, gate_error_t shown_error)
+{
+    DoorLockServer &server = DoorLockServer::Instance();
+    if (view.position != GATE_POSITION_UNKNOWN) {
+        server.SetLockState(s_endpoint,
+                            view.position == GATE_POSITION_CLOSED ? DlLockState::kLocked : DlLockState::kUnlocked);
+    }
+    if (view.error != GATE_ERR_NONE && view.error != shown_error) {
+        server.SendLockAlarmEvent(s_endpoint, AlarmCodeEnum::kLockJammed);
+    }
+    return true;
+}
+#else
+#error "Unknown GATE_ENDPOINT_KIND"
+#endif
+
+// ============================================================================================================
+
+void apply_pending(intptr_t)
+{
+    s_apply_scheduled.store(false);
+    taskENTER_CRITICAL(&s_pending_lock);
+    const gate_status_t status = s_pending;
+    taskEXIT_CRITICAL(&s_pending_lock);
+
+    gate_view_update(&s_view, status.state, status.busy, status.error);
+    if (show(s_view, s_shown_error)) {
+        s_shown_error = s_view.error;
+    }
+}
+
+void schedule_apply()
+{
+    if (s_apply_scheduled.exchange(true)) {
+        return;
+    }
+    if (chip::DeviceLayer::PlatformMgr().ScheduleWork(apply_pending) != CHIP_NO_ERROR) {
+        s_apply_scheduled.store(false);
+        ESP_LOGE(TAG, "gate status not scheduled");
+    }
+}
+
+void refresh_connection_state()
+{
+    status_led_set_network(chip::Server::GetInstance().GetFabricTable().FabricCount() > 0,
+                           chip::DeviceLayer::ConnectivityMgr().IsWiFiStationConnected());
+}
+
+void on_device_event(const chip::DeviceLayer::ChipDeviceEvent *event, intptr_t)
+{
+    using namespace chip::DeviceLayer::DeviceEventType;
+    switch (event->Type) {
+    case kServerReady:
+        setup_code_print();
+        refresh_connection_state();
+        apply_pending(0);  // statuses that came before the cluster existed
+        break;
+    case kCommissioningComplete:
+    case kFabricRemoved:
+    case kWiFiConnectivityChange:
+    case kInterfaceIpAddressChanged:
+        refresh_connection_state();
+        break;
+    default:
+        break;
+    }
+}
+
+esp_err_t on_attribute_update(attribute::callback_type_t, uint16_t, uint32_t, uint32_t, esp_matter_attr_val_t *,
+                              void *)
+{
+    return ESP_OK;
+}
+
+esp_err_t on_identify(identification::callback_type_t, uint16_t, uint8_t, uint8_t, void *)
+{
+    return ESP_OK;
+}
+
+}  // namespace
+
+#if CONFIG_GATE_ENDPOINT_DOOR_LOCK
+// Cluster init hook that esp-matter's legacy Door Lock cluster calls and the application must supply (as in
+// esp-matter examples/door_lock). InitServer sets LockState to null; the kServerReady apply then shows the
+// gate's state.
+void emberAfDoorLockClusterInitCallback(chip::EndpointId endpoint)
+{
+    DoorLockServer::Instance().InitServer(endpoint);
+}
+
+// Door Lock server hooks (door-lock-server.h). No PIN: the cluster has no PIN or user features, so the
+// server refuses commands that carry one before calling these. Lock is "close", Unlock is "open".
+bool emberAfPluginDoorLockOnDoorLockCommand(chip::EndpointId, const Nullable<chip::FabricIndex> &,
+                                            const Nullable<chip::NodeId> &, const chip::Optional<chip::ByteSpan> &,
+                                            OperationErrorEnum &)
+{
+    command_from_home(GATE_CMD_CLOSE);
+    return true;
+}
+
+bool emberAfPluginDoorLockOnDoorUnlockCommand(chip::EndpointId, const Nullable<chip::FabricIndex> &,
+                                              const Nullable<chip::NodeId> &, const chip::Optional<chip::ByteSpan> &,
+                                              OperationErrorEnum &)
+{
+    command_from_home(GATE_CMD_OPEN);
+    return true;
+}
+#endif
+
+esp_err_t matter_app_start(matter_command_handler on_command)
+{
+    if (on_command == nullptr) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    s_on_command = on_command;
+    gate_view_init(&s_view);
+
+    node::config_t node_config;
+    node_t *const node = node::create(&node_config, on_attribute_update, on_identify);
+    if (node == nullptr) {
+        ESP_LOGE(TAG, "node create failed");
+        return ESP_FAIL;
+    }
+    endpoint_t *const gate = create_gate_endpoint(node);
+    if (gate == nullptr) {
+        ESP_LOGE(TAG, "gate endpoint create failed");
+        return ESP_FAIL;
+    }
+    s_endpoint = endpoint::get_id(gate);
+
+    setup_code_install();
+    const esp_err_t err = esp_matter::start(on_device_event);
+    if (err == ESP_OK) {
+        s_started.store(true);
+        schedule_apply();
+    }
+    return err;
+}
+
+void matter_app_publish(gate_state_t state, bool busy, gate_error_t error)
+{
+    taskENTER_CRITICAL(&s_pending_lock);
+    s_pending = {state, busy, error};
+    taskEXIT_CRITICAL(&s_pending_lock);
+    if (s_started.load()) {
+        schedule_apply();
+    }
+}
+
+void matter_app_factory_reset()
+{
+    const esp_err_t err = esp_matter::factory_reset();
+    ESP_LOGE(TAG, "factory reset failed: %s", esp_err_to_name(err));
+    esp_restart();
+}

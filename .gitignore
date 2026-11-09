@@ -11,3 +11,4 @@ __pycache__/
 .DS_Store
 build-*/
 sdkconfig.s3
+firmware/units/*.defaults
