@@ -211,6 +211,13 @@ gate_error_t gate_controller_last_error(const gate_controller_t *c);   /* cleare
 - CLOSE: OPENING, которое не ожидалось по таблице, в любой момент, в том числе до распознавания CLOSING, — `GATE_ERR_OBSTACLE` и больше ни одного импульса.
 - Ожидаемое не наступило за `GATE_CONFIRM_TIMEOUT_MS` — `GATE_ERR_NO_CONFIRM`. Остановка не в целевом положении без нашего импульса — `GATE_ERR_UNEXPECTED_STOP`. Движение дольше `GATE_MAX_TRAVEL_MS` — `GATE_ERR_TRAVEL_TIMEOUT`. Во всех случаях без новых импульсов.
 
+Дополнено по независимой проверке 2026-11-09 (спецификация, «Поведение устройства»):
+- Импульс «стоп» даётся, только когда движение распознано без перерыва дольше `GATE_STEADY_AFTER_MS`.
+- Импульс подаётся через функцию, переданную в `gate_controller_init`. Если реле отказало, импульс остаётся в ожидании и повторяется на следующем шаге без расхода бюджета. `GATE_ERR_WRONG_DIRECTION` ставится только после принятого импульса «стоп».
+- Запланированный импульс ждёт не дольше `GATE_CONFIRM_TIMEOUT_MS` от момента плана: отказы реле, неподходящее состояние, неподтверждённое движение. Потом `GATE_ERR_WRONG_DIRECTION` для «стопа» и `GATE_ERR_NO_CONFIRM` для остальных, без импульса.
+- Контроллер разносит начала импульсов на `GATE_PULSE_MS + GATE_PULSE_GAP_MS + GATE_PULSE_SPACING_MARGIN_MS` (1520 мс). `relay_out` сам отказывает, если от фактического начала предыдущего импульса прошло меньше 1500 мс (`pulse_spacing`).
+- FLASH: период засчитывается как мигание, только если в полосу одного типа попадают период и обе его половины. Полосы расширены на `FLASH_GLITCH_MS`.
+
 - [ ] **Step 1: Тесты** в `test_gate_controller.c`. Тест подаёт последовательность состояний и проверяет моменты `step() == true`. Время, как в Task 2, прогоняется с `t0 = 0` и `t0 = UINT32_MAX - 3000`.
   - По тесту на каждую строку таблицы: `test_open_from_closed`, `test_open_from_closing`, `test_open_when_not_closed_is_noop`, `test_close_from_not_closed`, `test_close_after_stopped_closing`, `test_close_from_opening`, `test_close_when_closed_is_noop`.
   - `test_unknown_waits_then_acts` и `test_unknown_times_out`: без импульса в `UNKNOWN`; ошибка через `GATE_UNKNOWN_WAIT_MS`.

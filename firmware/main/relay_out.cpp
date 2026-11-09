@@ -184,7 +184,8 @@ bool relay_out_pulse(uint32_t ms)
     // and the record never earlier than the real start.
     if (!pulse_spacing_allows(&s_spacing, clock_ms())) {
         s_pulse_active.store(false);
-        ESP_LOGE(TAG, "pulse refused: less than %u ms after the start of the previous one", GATE_PULSE_SPACING_MS);
+        // Debug level: the controller retries every step until the spacing allows it, so this can repeat.
+        ESP_LOGD(TAG, "pulse refused: less than %u ms after the start of the previous one", GATE_PULSE_SPACING_MS);
         return false;
     }
     const esp_err_t err = rmt_transmit(s_channel, s_encoder, &s_pulse_symbol, sizeof(s_pulse_symbol), &transmit_config);

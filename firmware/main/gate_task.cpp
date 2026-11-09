@@ -40,6 +40,13 @@ uint32_t not_before(uint32_t at_ms, uint32_t floor_ms)
     return static_cast<int32_t>(at_ms - floor_ms) < 0 ? floor_ms : at_ms;
 }
 
+// The controller starts its pulses through this and learns whether relay_out accepted them; relay_out
+// logs every refusal.
+bool start_relay_pulse(void *)
+{
+    return relay_out_pulse(GATE_PULSE_MS);
+}
+
 void publish(const gate_status_t &status)
 {
     taskENTER_CRITICAL(&s_status_lock);
@@ -67,7 +74,7 @@ public:
         last_ms_ = clock_ms();
         flash_decoder_init(&decoder_, last_ms_);
         flash_decoder_on_level(&decoder_, flash_in_is_lit(), last_ms_);  // seed, see flash_decoder.h
-        gate_controller_init(&controller_, last_ms_);
+        gate_controller_init(&controller_, last_ms_, start_relay_pulse, nullptr);
         publish(current_status());
     }
 
@@ -84,11 +91,8 @@ public:
 #endif
 
         const gate_state_t state = flash_decoder_state(&decoder_);
-        if (gate_controller_step(&controller_, state, flash_decoder_last_motion(&decoder_), last_ms_) &&
-            !relay_out_pulse(GATE_PULSE_MS)) {
-            // The controller then sees no reaction and ends the command with an error.
-            ESP_LOGE(TAG, "relay pulse refused");
-        }
+        // A refused pulse stays due in the controller and is asked for again on a later step.
+        gate_controller_step(&controller_, state, flash_decoder_last_motion(&decoder_), last_ms_);
 
         const gate_status_t status = current_status();
         if (gate_status_publish_due(&s_status, &status, command_taken)) {

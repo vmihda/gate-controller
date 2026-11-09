@@ -42,14 +42,26 @@ typedef struct {
     uint32_t pulse_at[PULSE_LOG_SIZE];  // elapsed since start
     bool any_pulse;
     uint32_t last_pulse_ms;
+    bool relay_refuses;   // the relay refuses every pulse while set
+    unsigned refusals;
 } rig_t;
+
+static bool rig_relay(void *ctx)
+{
+    rig_t *r = ctx;
+    if (r->relay_refuses) {
+        r->refusals++;
+        return false;
+    }
+    return true;
+}
 
 static void rig_init(rig_t *r)
 {
     memset(r, 0, sizeof *r);
     r->start_ms = g_t0;
     r->now_ms = g_t0;
-    gate_controller_init(&r->ctl, g_t0);
+    gate_controller_init(&r->ctl, g_t0, rig_relay, r);
 }
 
 static uint32_t rig_elapsed(const rig_t *r)
@@ -691,8 +703,8 @@ static void test_budget_is_per_command(void)
     check_done(&r, GATE_ERR_NONE);
 }
 
-// Random states and commands; rig_run checks the gap, the budget, no pulse in UNKNOWN and no
-// pulse without an active command on every pulse.
+// Random states, commands and relay refusals; rig_run checks the gap, the budget, no pulse in UNKNOWN
+// and no pulse without an active command on every accepted pulse.
 static void test_pulse_gap_and_budget(void)
 {
     rig_t r;
@@ -702,9 +714,11 @@ static void test_pulse_gap_and_budget(void)
         if (next_random(&seed) % FUZZ_COMMAND_ODDS == 0u) {
             rig_command(&r, (next_random(&seed) & 1u) ? GATE_CMD_OPEN : GATE_CMD_CLOSE);
         }
+        r.relay_refuses = next_random(&seed) % FUZZ_COMMAND_ODDS == 0u;
         run_random_segment(&r, &seed);
     }
-    CHECK(r.pulses > 0u);  // the scenario actually exercised pulses
+    CHECK(r.pulses > 0u);    // the scenario actually exercised pulses
+    CHECK(r.refusals > 0u);  // and refusals
 }
 
 static void test_no_pulse_without_command(void)
@@ -772,6 +786,107 @@ static void test_unconfirmed_wrong_direction_gets_no_stop(void)
     CHECK(r.pulses == 1u);
 }
 
+// A refused pulse is not sent: it stays due, uses no budget, and goes out once the relay accepts it.
+// The three-pulse CLOSE plan with every pulse refused first still sends exactly three pulses.
+static void test_refused_pulses_stay_due_and_use_no_budget(void)
+{
+    rig_t r;
+    rig_init(&r);
+    rig_run_lm(&r, GATE_STATE_NOT_CLOSED, GATE_MOTION_CLOSING, LEAD_MS);
+    rig_command(&r, GATE_CMD_CLOSE);
+    r.relay_refuses = true;
+    rig_run_lm(&r, GATE_STATE_NOT_CLOSED, GATE_MOTION_CLOSING, REACTION_MS);
+    CHECK(r.pulses == 0u);
+    CHECK(r.refusals == REACTION_MS / TICK_MS);
+    r.relay_refuses = false;
+    rig_run_lm(&r, GATE_STATE_NOT_CLOSED, GATE_MOTION_CLOSING, TICK_MS);
+    CHECK(r.pulses == 1u);
+    CHECK(r.pulse_at[0] == LEAD_MS + REACTION_MS);
+    rig_run(&r, GATE_STATE_UNKNOWN, RECOGNIZE_MS);
+    r.relay_refuses = true;
+    rig_run(&r, GATE_STATE_OPENING, CONFIRM_RUN_MS + REACTION_MS);
+    CHECK(r.pulses == 1u);
+    r.relay_refuses = false;
+    rig_run(&r, GATE_STATE_OPENING, TICK_MS);
+    CHECK(r.pulses == 2u);
+    rig_run(&r, GATE_STATE_UNKNOWN, SETTLE_MS);
+    r.relay_refuses = true;
+    rig_run_lm(&r, GATE_STATE_NOT_CLOSED, GATE_MOTION_OPENING, PULSE_SPACING_MS);
+    CHECK(r.pulses == 2u);
+    r.relay_refuses = false;
+    rig_run_lm(&r, GATE_STATE_NOT_CLOSED, GATE_MOTION_OPENING, TICK_MS);
+    CHECK(r.pulses == 3u);
+    rig_run(&r, GATE_STATE_UNKNOWN, RECOGNIZE_MS);
+    rig_run(&r, GATE_STATE_CLOSING, TRAVEL_MS);
+    rig_run_lm(&r, GATE_STATE_CLOSED, GATE_MOTION_CLOSING, TICK_MS);
+    check_done(&r, GATE_ERR_NONE);
+    CHECK(r.pulses == 3u);
+}
+
+// The reserved stop for a wrong direction ends the command only once the relay has accepted it.
+static void test_refused_wrong_direction_stop_keeps_the_command(void)
+{
+    rig_t r;
+    rig_init(&r);
+    rig_run(&r, GATE_STATE_CLOSED, LEAD_MS);
+    rig_command(&r, GATE_CMD_OPEN);
+    rig_run(&r, GATE_STATE_CLOSED, REACTION_MS);
+    rig_run(&r, GATE_STATE_UNKNOWN, SETTLE_MS);
+    r.relay_refuses = true;
+    rig_run(&r, GATE_STATE_CLOSING, CONFIRM_RUN_MS + REACTION_MS);
+    CHECK(r.pulses == 1u);
+    CHECK(r.refusals > 0u);
+    CHECK(gate_controller_busy(&r.ctl));
+    CHECK(gate_controller_last_error(&r.ctl) == GATE_ERR_NONE);
+    r.relay_refuses = false;
+    rig_run(&r, GATE_STATE_CLOSING, TICK_MS);
+    CHECK(r.pulses == 2u);
+    check_done(&r, GATE_ERR_WRONG_DIRECTION);
+}
+
+// A due pulse waits at most GATE_CONFIRM_TIMEOUT_MS from its plan, whatever holds it back: a relay
+// that keeps refusing, or a motion reading that keeps breaking into UNKNOWN and is never confirmed.
+static void test_due_pulse_wait_is_bounded(void)
+{
+    {
+        rig_t r;
+        rig_init(&r);
+        rig_run(&r, GATE_STATE_CLOSED, LEAD_MS);
+        rig_command(&r, GATE_CMD_OPEN);
+        r.relay_refuses = true;
+        rig_run(&r, GATE_STATE_CLOSED, GATE_CONFIRM_TIMEOUT_MS);
+        CHECK(gate_controller_busy(&r.ctl));
+        rig_run(&r, GATE_STATE_CLOSED, TICK_MS);
+        check_done(&r, GATE_ERR_NO_CONFIRM);
+        CHECK(r.pulses == 0u);
+    }
+    {
+        rig_t r;
+        rig_init(&r);
+        rig_run(&r, GATE_STATE_UNKNOWN, LEAD_MS);
+        rig_command(&r, GATE_CMD_OPEN);
+        for (unsigned i = 0; i < 10u; i++) {
+            rig_run(&r, GATE_STATE_CLOSING, GATE_STEADY_AFTER_MS - TICK_MS);
+            rig_run(&r, GATE_STATE_UNKNOWN, 2u * TICK_MS);
+        }
+        check_done(&r, GATE_ERR_NO_CONFIRM);
+        CHECK(r.pulses == 0u);
+    }
+    {
+        // The same for the reserved stop: the command still reports the wrong direction.
+        rig_t r;
+        rig_init(&r);
+        rig_run(&r, GATE_STATE_CLOSED, LEAD_MS);
+        rig_command(&r, GATE_CMD_OPEN);
+        rig_run(&r, GATE_STATE_CLOSED, REACTION_MS);
+        rig_run(&r, GATE_STATE_UNKNOWN, SETTLE_MS);
+        r.relay_refuses = true;
+        rig_run(&r, GATE_STATE_CLOSING, GATE_CONFIRM_TIMEOUT_MS + TICK_MS);
+        check_done(&r, GATE_ERR_WRONG_DIRECTION);
+        CHECK(r.pulses == 1u);
+    }
+}
+
 int main(void)
 {
     const uint32_t starts[] = {0u, UINT32_MAX - WRAP_MARGIN_MS};
@@ -805,6 +920,9 @@ int main(void)
         RUN_TEST(test_stop_pulse_waits_for_corroborated_motion);
         RUN_TEST(test_unconfirmed_opening_after_reverse_pulse_gets_no_stop);
         RUN_TEST(test_unconfirmed_wrong_direction_gets_no_stop);
+        RUN_TEST(test_refused_pulses_stay_due_and_use_no_budget);
+        RUN_TEST(test_refused_wrong_direction_stop_keeps_the_command);
+        RUN_TEST(test_due_pulse_wait_is_bounded);
     }
     return MINITEST_RESULT();
 }

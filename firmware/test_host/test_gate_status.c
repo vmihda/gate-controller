@@ -1,10 +1,17 @@
 // Host tests for gate_status: when the gate task calls its listener.
 #include <stdbool.h>
+#include <stddef.h>
 #include <string.h>
 
 #include "gate_controller.h"
 #include "gate_status.h"
 #include "minitest.h"
+
+static bool accept_pulse(void *ctx)
+{
+    (void)ctx;
+    return true;
+}
 
 static const gate_status_t closed_idle = {.state = GATE_STATE_CLOSED, .busy = false, .error = GATE_ERR_NONE};
 
@@ -35,7 +42,7 @@ static void test_a_taken_command_is_published_even_if_nothing_changed(void) {
 // Only the taken command makes it publish, and Home then gets "stopped, closed" instead of "closing" forever.
 static void test_close_on_a_closed_gate_leaves_the_status_unchanged_but_is_published(void) {
     gate_controller_t c;
-    gate_controller_init(&c, 0u);
+    gate_controller_init(&c, 0u, accept_pulse, NULL);
     (void)gate_controller_step(&c, GATE_STATE_CLOSED, GATE_MOTION_NONE, 10u);
     const gate_status_t before = {GATE_STATE_CLOSED, gate_controller_busy(&c), gate_controller_last_error(&c)};
 
@@ -49,7 +56,7 @@ static void test_close_on_a_closed_gate_leaves_the_status_unchanged_but_is_publi
 
 static void test_open_on_an_open_gate_leaves_the_status_unchanged_but_is_published(void) {
     gate_controller_t c;
-    gate_controller_init(&c, 0u);
+    gate_controller_init(&c, 0u, accept_pulse, NULL);
     (void)gate_controller_step(&c, GATE_STATE_NOT_CLOSED, GATE_MOTION_NONE, 10u);
     const gate_status_t before = {GATE_STATE_NOT_CLOSED, gate_controller_busy(&c), gate_controller_last_error(&c)};
 

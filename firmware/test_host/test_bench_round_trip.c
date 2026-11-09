@@ -32,7 +32,11 @@ typedef struct {
     uint32_t min_pulse_spacing_ms;  /* smallest distance between two pulse starts, UINT32_MAX if fewer than two */
     pulse_spacing_t relay_spacing;   /* the check relay_out makes with its own clock */
     uint32_t relay_refusals;
+    uint32_t late_stamp_pulse;  /* 1-based number of an accepted pulse whose start relay_out stamps late, 0 = none */
+    uint32_t late_stamp_ms;     /* how late: the task was preempted right after the start */
 } bench_t;
+
+static bool bench_relay(void *ctx);
 
 static void bench_init(bench_t *b, uint16_t chop_hz, uint8_t chop_duty_pct, uint32_t start_ms)
 {
@@ -42,20 +46,21 @@ static void bench_init(bench_t *b, uint16_t chop_hz, uint8_t chop_duty_pct, uint
     flash_decoder_init(&b->decoder, b->now);
     b->flash_level = nice_sim_flash(&b->nice, b->now);
     flash_decoder_on_level(&b->decoder, b->flash_level, b->now);  /* seed, see flash_decoder.h */
-    gate_controller_init(&b->controller, b->now);
+    gate_controller_init(&b->controller, b->now, bench_relay, b);
     pulse_spacing_init(&b->relay_spacing);
 }
 
 /* relay_out reads its clock after the controller's step. The worst case without preemption: the check
  * reads the step time, the start is stamped GATE_PULSE_SPACING_MARGIN_MS later. relay_out must still
  * accept every pulse the controller asks for. */
-static void start_pulse(bench_t *b)
+static bool start_pulse(bench_t *b)
 {
     if (!pulse_spacing_allows(&b->relay_spacing, b->now)) {
         b->relay_refusals++;
-        return;
+        return false;
     }
-    pulse_spacing_started(&b->relay_spacing, b->now + GATE_PULSE_SPACING_MARGIN_MS);
+    const bool late = b->pulse_count + 1u == b->late_stamp_pulse;
+    pulse_spacing_started(&b->relay_spacing, b->now + (late ? b->late_stamp_ms : GATE_PULSE_SPACING_MARGIN_MS));
     if (b->pulse_count > 0u) {
         const uint32_t spacing = b->now - b->pulse_starts[b->pulse_count - 1u];
         if (spacing < b->min_pulse_spacing_ms) {
@@ -69,6 +74,19 @@ static void start_pulse(bench_t *b)
     b->relay_closed = true;
     b->relay_end_ms = b->now + GATE_PULSE_MS;
     nice_sim_set_pp(&b->nice, true, b->now);
+    return true;
+}
+
+/* The pulse function the controller calls: relay_out on the model. */
+static bool bench_relay(void *ctx)
+{
+    return start_pulse(ctx);
+}
+
+static bool accept_pulse(void *ctx)
+{
+    (void)ctx;
+    return true;
 }
 
 static void bench_step_1ms(bench_t *b)
@@ -87,10 +105,8 @@ static void bench_step_1ms(bench_t *b)
     }
     if (b->steps % 10u == 0u) {
         flash_decoder_tick(&b->decoder, b->now);
-        if (gate_controller_step(&b->controller, flash_decoder_state(&b->decoder),
-                                 flash_decoder_last_motion(&b->decoder), b->now)) {
-            start_pulse(b);
-        }
+        (void)gate_controller_step(&b->controller, flash_decoder_state(&b->decoder),
+                                   flash_decoder_last_motion(&b->decoder), b->now);  /* pulses go through bench_relay */
     }
 }
 
@@ -374,7 +390,7 @@ static void test_open_after_truncated_slow_period_sends_no_pulse(void)
         flash_decoder_init(&decoder, base);
         bool level = c1_flash(0u);
         flash_decoder_on_level(&decoder, level, base);
-        gate_controller_init(&controller, base);
+        gate_controller_init(&controller, base, accept_pulse, NULL);
         uint32_t pulses = 0;
         for (uint32_t t = 1; t <= 20000u; t++) {
             if (c1_flash(t) != level) {
@@ -438,7 +454,7 @@ static void test_stale_last_motion_and_obstacle_send_no_more_pulses(void)
         CHECK(nice_sim_state(&b.nice) == NICE_SIM_STOPPED);
         CHECK(nice_sim_position_permille(&b.nice) > 0);
         CHECK(!gate_controller_busy(&b.controller));
-        CHECK(gate_controller_last_error(&b.controller) != GATE_ERR_NONE);
+        CHECK(gate_controller_last_error(&b.controller) == GATE_ERR_UNEXPECTED_STOP);
         check_common_invariants(&b);
         if (minitest_failures != failures_before) {
             printf("  start %u: pulses %u, error %d, position %d\n", (unsigned)starts[i], (unsigned)b.pulse_count,
@@ -478,6 +494,107 @@ static void test_obstacle_at_any_closing_phase_is_reported(void)
     }
 }
 
+/* Codex hardening round 2, Critical: a relay refusal must not drop the reserved stop. Closing is
+ * recognized; OPEN stops it. The wall button then opens the gate briefly and stops it (FLASH stays lit),
+ * so OPEN's planned second pulse really closes the gate. relay_out is preempted for 100 ms right after
+ * starting that pulse, so it stamps the start 100 ms late; the stop for the wrong direction comes
+ * 1560 ms after the real start but 1460 ms after the stamp and is refused once. It must be retried:
+ * the gate ends stopped, not closing against OPEN. */
+static void test_refused_stop_pulse_is_retried(void)
+{
+    const uint32_t starts[] = {0u, UINT32_MAX - 23000u};
+    for (uint32_t i = 0; i < sizeof starts / sizeof starts[0]; i++) {
+        bench_t b;
+        bench_init(&b, 0, 0, starts[i]);
+        b.late_stamp_pulse = 2u;
+        b.late_stamp_ms = 100u;
+        bench_run(&b, SETTLE_MS);
+        wall_press(&b, 200);
+        bench_run(&b, 16000);  /* fully open */
+        wall_press(&b, 200);
+        bench_run(&b, 5000);   /* closing, recognized and confirmed */
+        gate_controller_command(&b.controller, GATE_CMD_OPEN, b.now);
+        bench_run(&b, 600);
+        CHECK(b.pulse_count == 1u);
+        wall_press(&b, 100);
+        bench_run(&b, 100);
+        wall_press(&b, 100);   /* opened 200 ms and stopped again: the next step closes */
+        bench_run(&b, 6000);
+
+        const int failures_before = minitest_failures;
+        CHECK(b.relay_refusals >= 1u);
+        CHECK(b.pulse_count == 3u);
+        CHECK(b.min_pulse_spacing_ms >= GATE_PULSE_SPACING_MS);
+        CHECK(nice_sim_state(&b.nice) == NICE_SIM_STOPPED);
+        CHECK(!gate_controller_busy(&b.controller));
+        CHECK(gate_controller_last_error(&b.controller) == GATE_ERR_WRONG_DIRECTION);
+        CHECK(!nice_sim_always_open_seen(&b.nice));
+        if (minitest_failures != failures_before) {
+            printf("  start %u: pulses %u, refusals %u, error %d, nice state %d\n", (unsigned)starts[i],
+                   (unsigned)b.pulse_count, (unsigned)b.relay_refusals, (int)gate_controller_last_error(&b.controller),
+                   (int)nice_sim_state(&b.nice));
+        }
+    }
+}
+
+/* Codex hardening round 2, Important: FLASH halves of 200/200, 200/200, 300/300 ms, repeating. The
+ * decoder alternates CLOSING and UNKNOWN, so the motion is never confirmed. OPEN at 1000 ms plans a stop
+ * pulse that can never fire; the command must still end, without a pulse. */
+static bool flicker_flash(uint32_t t)
+{
+    const uint32_t k = t % 1400u;
+    return k < 800u ? k % 400u < 200u : k - 800u < 300u;
+}
+
+static void test_flickering_motion_reading_ends_the_command(void)
+{
+    const uint32_t command_ms = 1000u;
+    const uint32_t bases[] = {0u, UINT32_MAX - 3000u};
+    for (uint32_t i = 0; i < sizeof bases / sizeof bases[0]; i++) {
+        const uint32_t base = bases[i];
+        flash_decoder_t decoder;
+        gate_controller_t controller;
+        flash_decoder_init(&decoder, base);
+        bool level = false;
+        flash_decoder_on_level(&decoder, level, base);
+        gate_controller_init(&controller, base, accept_pulse, NULL);
+        uint32_t pulses = 0;
+        bool closing_seen = false;
+        uint32_t done_after_ms = UINT32_MAX;
+        for (uint32_t t = 0; t <= 120000u; t++) {
+            if (flicker_flash(t) != level) {
+                level = !level;
+                flash_decoder_on_level(&decoder, level, base + t);
+            }
+            if (t % 10u != 0u) {
+                continue;
+            }
+            flash_decoder_tick(&decoder, base + t);
+            closing_seen = closing_seen || flash_decoder_state(&decoder) == GATE_STATE_CLOSING;
+            if (t == command_ms) {
+                gate_controller_command(&controller, GATE_CMD_OPEN, base + t);
+            }
+            if (gate_controller_step(&controller, flash_decoder_state(&decoder), flash_decoder_last_motion(&decoder),
+                                     base + t)) {
+                pulses++;
+            }
+            if (t > command_ms && done_after_ms == UINT32_MAX && !gate_controller_busy(&controller)) {
+                done_after_ms = t - command_ms;
+            }
+        }
+        const int failures_before = minitest_failures;
+        CHECK(closing_seen);  /* the premise: a reading that comes and goes */
+        CHECK(pulses == 0u);
+        CHECK(!gate_controller_busy(&controller));
+        CHECK(done_after_ms <= GATE_CONFIRM_TIMEOUT_MS + 2u * 10u);
+        CHECK(gate_controller_last_error(&controller) == GATE_ERR_NO_CONFIRM);
+        if (minitest_failures != failures_before) {
+            printf("  base %u: pulses %u, done after %u ms, error %d\n", (unsigned)base, (unsigned)pulses,
+                   (unsigned)done_after_ms, (int)gate_controller_last_error(&controller));
+        }
+    }
+}
+
 int main(void)
 {
     RUN_TEST(test_open_from_every_pose);
@@ -492,5 +609,7 @@ int main(void)
     RUN_TEST(test_open_after_truncated_slow_period_sends_no_pulse);
     RUN_TEST(test_stale_last_motion_and_obstacle_send_no_more_pulses);
     RUN_TEST(test_obstacle_at_any_closing_phase_is_reported);
+    RUN_TEST(test_refused_stop_pulse_is_retried);
+    RUN_TEST(test_flickering_motion_reading_ends_the_command);
     return MINITEST_RESULT();
 }

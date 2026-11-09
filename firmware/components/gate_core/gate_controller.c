@@ -9,6 +9,7 @@ _Static_assert(GATE_PULSE_MS < 1500u, "the spec allows at most 1.5 s of relay co
 
 #define PULSE_SPACING_MS (GATE_PULSE_SPACING_MS + GATE_PULSE_SPACING_MARGIN_MS)
 #define CONFIRM_LIMIT_MS (GATE_PULSE_MS + GATE_CONFIRM_TIMEOUT_MS)  /* counted from the pulse start */
+#define DUE_LIMIT_MS GATE_CONFIRM_TIMEOUT_MS  /* longest wait of a planned pulse, counted from the plan */
 
 static uint32_t elapsed(uint32_t now_ms, uint32_t then_ms)
 {
@@ -157,6 +158,9 @@ static bool try_fire(gate_controller_t *c, gate_state_t state, uint32_t now_ms)
         finish(c, GATE_ERR_NO_CONFIRM);
         return false;
     }
+    if (!c->pulse(c->pulse_ctx)) {
+        return false;  /* refused, nothing started: still due, asked again on the next step */
+    }
     c->pulses++;
     c->pulse_recent = true;
     c->pulse_ms = now_ms;
@@ -170,10 +174,10 @@ static bool try_fire(gate_controller_t *c, gate_state_t state, uint32_t now_ms)
     return true;
 }
 
-void gate_controller_init(gate_controller_t *c, uint32_t now_ms)
+void gate_controller_init(gate_controller_t *c, uint32_t now_ms, gate_pulse_fn pulse, void *pulse_ctx)
 {
     (void)now_ms;  /* every clock starts on its first use */
-    *c = (gate_controller_t){.active = false};
+    *c = (gate_controller_t){.active = false, .pulse = pulse, .pulse_ctx = pulse_ctx};
 }
 
 void gate_controller_command(gate_controller_t *c, gate_cmd_t cmd, uint32_t now_ms)
@@ -207,7 +211,10 @@ bool gate_controller_step(gate_controller_t *c, gate_state_t state, gate_motion_
         }
         break;
     case GATE_PHASE_PULSE:
-        if (state == GATE_STATE_UNKNOWN) {
+        if (elapsed(now_ms, c->phase_ms) >= DUE_LIMIT_MS) {
+            /* Bounds every wait for a due pulse, also a motion reading that keeps breaking into UNKNOWN. */
+            finish(c, c->pulse_kind == GATE_KIND_WRONG_STOP ? GATE_ERR_WRONG_DIRECTION : GATE_ERR_NO_CONFIRM);
+        } else if (state == GATE_STATE_UNKNOWN) {
             if (unknown_too_long(c, now_ms)) {
                 finish(c, GATE_ERR_UNKNOWN_STATE);
             }

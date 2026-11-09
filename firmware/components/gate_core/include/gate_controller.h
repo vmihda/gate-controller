@@ -26,6 +26,10 @@ typedef enum {
     GATE_ERR_TRAVEL_TIMEOUT     /* the motion lasted longer than GATE_MAX_TRAVEL_MS */
 } gate_error_t;
 
+/* Starts one GATE_PULSE_MS relay pulse. True if the relay accepted it; false if it refused (then nothing
+ * was started, and the controller asks again on a later step). */
+typedef bool (*gate_pulse_fn)(void *ctx);
+
 /* Private to gate_controller.c; public only so the caller can own the struct without a heap. */
 typedef enum {
     GATE_PHASE_START,   /* the first recognized state picks the plan */
@@ -50,8 +54,10 @@ typedef struct gate_controller {
     gate_pulse_kind_t pulse_kind;
     gate_state_t pulse_from;  /* state required to fire the pending pulse */
     uint8_t pulses;           /* used by the active command */
-    uint32_t phase_ms;
+    uint32_t phase_ms;        /* start of the phase; in GATE_PHASE_AWAIT the start of the pulse */
     gate_error_t error;
+    gate_pulse_fn pulse;      /* from gate_controller_init */
+    void *pulse_ctx;
     /* Kept across commands. */
     bool pulse_recent;        /* the last pulse is closer than the pulse spacing (see gate_controller.c) */
     uint32_t pulse_ms;        /* start of the last pulse */
@@ -64,11 +70,15 @@ typedef struct gate_controller {
     bool seen_confirmed;      /* seen_state has lasted longer than GATE_STEADY_AFTER_MS */
 } gate_controller_t;
 
-void gate_controller_init(gate_controller_t *c, uint32_t now_ms);
+/* `pulse` starts the relay pulses; it is called only from gate_controller_step. */
+void gate_controller_init(gate_controller_t *c, uint32_t now_ms, gate_pulse_fn pulse, void *pulse_ctx);
 /* Starts a command; replaces an active one. The pulse gap from the previous pulse is still kept. */
 void gate_controller_command(gate_controller_t *c, gate_cmd_t cmd, uint32_t now_ms);
 /* Call every 10 ms with the decoder's current state, after the decoder's tick at the same time.
- * True means: start one GATE_PULSE_MS pulse now.
+ * When a pulse is due, the step starts it through `pulse` and returns true if the relay accepted it.
+ * A refused pulse stays due: it uses no budget, the plan does not move on, and the next step asks again.
+ * A due pulse that cannot be started within GATE_CONFIRM_TIMEOUT_MS of being planned (relay refusing,
+ * gate never in the planned state, motion never confirmed) ends the command with an error.
  * A pulse that stops a moving gate needs the motion confirmed: OPENING or CLOSING reported without a
  * break for longer than GATE_STEADY_AFTER_MS. The decoder holds one reading at most that long after its
  * last edge, so a confirmed motion went on after it was recognized. A single reading can come from a
