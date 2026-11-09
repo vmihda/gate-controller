@@ -14,6 +14,7 @@
 #include <platform/CHIPDeviceLayer.h>
 #include <sdkconfig.h>
 
+#include "gate_task.h"
 #include "gate_view.h"
 #include "setup_code.h"
 #include "status_led.h"
@@ -402,6 +403,11 @@ void apply_pending(intptr_t)
     taskENTER_CRITICAL(&s_view_lock);
     const gate_view_t view = s_view;
     taskEXIT_CRITICAL(&s_view_lock);
+
+    // Logged here, not on the gate task, so console output never delays the gate loop.
+    const gate_status_t status = gate_task_status();
+    ESP_LOGI(TAG, "gate: state=%s busy=%d error=%s", gate_state_name(status.state), status.busy ? 1 : 0,
+             gate_error_name(status.error));
 
     if (show(view, s_shown_error)) {
         s_shown_error = view.error;

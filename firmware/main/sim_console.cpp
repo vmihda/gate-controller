@@ -12,44 +12,6 @@ namespace {
 
 const char *const TAG = "sim_console";
 
-const char *state_name(gate_state_t state)
-{
-    switch (state) {
-    case GATE_STATE_UNKNOWN:
-        return "UNKNOWN";
-    case GATE_STATE_CLOSED:
-        return "CLOSED";
-    case GATE_STATE_NOT_CLOSED:
-        return "NOT_CLOSED";
-    case GATE_STATE_OPENING:
-        return "OPENING";
-    case GATE_STATE_CLOSING:
-        return "CLOSING";
-    }
-    return "?";
-}
-
-const char *error_name(gate_error_t error)
-{
-    switch (error) {
-    case GATE_ERR_NONE:
-        return "NONE";
-    case GATE_ERR_UNKNOWN_STATE:
-        return "UNKNOWN_STATE";
-    case GATE_ERR_NO_CONFIRM:
-        return "NO_CONFIRM";
-    case GATE_ERR_WRONG_DIRECTION:
-        return "WRONG_DIRECTION";
-    case GATE_ERR_OBSTACLE:
-        return "OBSTACLE";
-    case GATE_ERR_UNEXPECTED_STOP:
-        return "UNEXPECTED_STOP";
-    case GATE_ERR_TRAVEL_TIMEOUT:
-        return "TRAVEL_TIMEOUT";
-    }
-    return "?";
-}
-
 // A dropped command returns non-zero, which the console reports.
 int command_open(int, char **)
 {
@@ -100,7 +62,7 @@ constexpr command_entry commands[] = {
 
 void sim_console_report(gate_state_t state, bool busy, gate_error_t error)
 {
-    std::printf("gate: state=%s busy=%d error=%s\n", state_name(state), busy ? 1 : 0, error_name(error));
+    std::printf("gate: state=%s busy=%d error=%s\n", gate_state_name(state), busy ? 1 : 0, gate_error_name(error));
 }
 
 esp_err_t sim_console_start()

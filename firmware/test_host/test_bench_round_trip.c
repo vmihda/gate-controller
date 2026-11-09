@@ -143,6 +143,28 @@ static void run_command(bench_t *b, gate_cmd_t cmd)
     bench_run(b, 2000);  /* let the decoder see the final steady level */
 }
 
+/* run_command, with the same command sent again every repeat_ms for the first REPEAT_FOR_MS: Home may resend
+ * a command once Wi-Fi is back, while the first one still runs. */
+#define REPEAT_FOR_MS 20000u
+static void run_repeated_command(bench_t *b, gate_cmd_t cmd, uint32_t repeat_ms)
+{
+    gate_controller_command(&b->controller, cmd, b->now);
+    uint32_t waited = 0;
+    while (waited < COMMAND_LIMIT_MS) {
+        bench_run(b, 10);
+        waited += 10;
+        if (waited < REPEAT_FOR_MS && waited % repeat_ms == 0u) {
+            gate_controller_command(&b->controller, cmd, b->now);
+        }
+        const nice_sim_state_t state = nice_sim_state(&b->nice);
+        if (waited >= REPEAT_FOR_MS && !gate_controller_busy(&b->controller) &&
+            (state == NICE_SIM_CLOSED || state == NICE_SIM_STOPPED)) {
+            break;
+        }
+    }
+    bench_run(b, 2000);
+}
+
 static void check_common_invariants(const bench_t *b)
 {
     CHECK(!nice_sim_always_open_seen(&b->nice));
@@ -239,6 +261,38 @@ static void test_obstacle_during_close_is_not_retried(void)
     check_common_invariants(&b);
 }
 
+/* A command sent again while it runs never adds a pulse, from any pose and at any moment of the run. */
+static void test_repeated_command_adds_no_pulse(void)
+{
+    static const uint32_t REPEAT_MS[] = {250u, 700u, 1300u};
+    static const gate_cmd_t CMDS[] = {GATE_CMD_OPEN, GATE_CMD_CLOSE};
+    for (uint32_t c = 0; c < sizeof CMDS / sizeof CMDS[0]; c++) {
+        for (uint32_t i = 0; i < sizeof POSES / sizeof POSES[0]; i++) {
+            bench_t once;
+            bench_init(&once, 0, 0, START_MS);
+            set_up_pose(&once, &POSES[i]);
+            run_command(&once, CMDS[c]);
+            for (uint32_t r = 0; r < sizeof REPEAT_MS / sizeof REPEAT_MS[0]; r++) {
+                bench_t b;
+                bench_init(&b, 0, 0, NEAR_WRAP_START_MS);
+                set_up_pose(&b, &POSES[i]);
+                run_repeated_command(&b, CMDS[c], REPEAT_MS[r]);
+
+                const int failures_before = minitest_failures;
+                CHECK(b.pulse_count <= once.pulse_count);
+                CHECK(gate_controller_last_error(&b.controller) == GATE_ERR_NONE);
+                check_common_invariants(&b);
+                if (minitest_failures != failures_before) {
+                    printf("  pose: %s, cmd %s, repeat every %u ms, pulses %u (once: %u), error %d\n", POSES[i].name,
+                           CMDS[c] == GATE_CMD_OPEN ? "open" : "close", (unsigned)REPEAT_MS[r],
+                           (unsigned)b.pulse_count, (unsigned)once.pulse_count,
+                           (int)gate_controller_last_error(&b.controller));
+                }
+            }
+        }
+    }
+}
+
 static void test_wall_button_is_followed_by_the_decoder(void)
 {
     bench_t b;
@@ -290,6 +344,7 @@ int main(void)
     RUN_TEST(test_chopped_flash_margin_50hz_30pct);
     RUN_TEST(test_clock_wrap_open_and_close);
     RUN_TEST(test_obstacle_during_close_is_not_retried);
+    RUN_TEST(test_repeated_command_adds_no_pulse);
     RUN_TEST(test_wall_button_is_followed_by_the_decoder);
     RUN_TEST(test_wall_button_stops_a_close_in_progress);
     return MINITEST_RESULT();

@@ -2,6 +2,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "gate_config.h"
 #include "minitest.h"
 #include "status_policy.h"
 
@@ -151,6 +152,72 @@ static void test_patterns_keep_running_across_the_ms_wrap(void) {
     CHECK(steady.lit_ms == 4000u);
 }
 
+/* Short BOOT press: the LED shows the state for GATE_LED_SHOW_MS. Times here are the 64-bit uptime. */
+#define PRESS_MS ((uint64_t)T0_MS + 1000u)
+#define NO_PRESS 0u
+
+static const led_pattern_t ALL_PATTERNS[] = {LED_RESETTING, LED_COMMAND_ERROR, LED_NO_WIFI,
+                                             LED_AWAITING_COMMISSIONING, LED_STARTING, LED_OK};
+
+/* Milliseconds in [from_ms, to_ms) where status_policy_led_lit differs from the plain pattern. */
+static uint32_t lit_differs_from_pattern(led_pattern_t pattern, uint64_t from_ms, uint64_t to_ms, uint64_t show_until_ms) {
+    uint32_t differs = 0u;
+    for (uint64_t t = from_ms; t < to_ms; t++) {
+        if (status_policy_led_lit(pattern, t, show_until_ms) != status_policy_led_on(pattern, (uint32_t)t)) {
+            differs++;
+        }
+    }
+    return differs;
+}
+
+static uint32_t lit_ms(led_pattern_t pattern, uint64_t from_ms, uint64_t to_ms, uint64_t show_until_ms) {
+    uint32_t lit = 0u;
+    for (uint64_t t = from_ms; t < to_ms; t++) {
+        if (status_policy_led_lit(pattern, t, show_until_ms)) {
+            lit++;
+        }
+    }
+    return lit;
+}
+
+static void test_without_a_press_the_led_follows_the_pattern(void) {
+    for (unsigned i = 0u; i < sizeof ALL_PATTERNS / sizeof ALL_PATTERNS[0]; i++) {
+        CHECK(lit_differs_from_pattern(ALL_PATTERNS[i], T0_MS, T0_MS + 60000u, NO_PRESS) == 0u);
+    }
+}
+
+static void test_short_press_lights_a_healthy_device_steadily_for_3_s(void) {
+    const uint64_t until = PRESS_MS + GATE_LED_SHOW_MS;
+    CHECK(lit_ms(LED_OK, PRESS_MS, until, until) == GATE_LED_SHOW_MS);
+    /* Then back to the short flash every 30 s. */
+    CHECK(lit_differs_from_pattern(LED_OK, until, until + 60000u, until) == 0u);
+}
+
+static void test_short_press_leaves_the_other_patterns_as_they_are(void) {
+    /* They already show the state: the press must not hide an error, a lost Wi-Fi or a reset. */
+    const uint64_t until = PRESS_MS + GATE_LED_SHOW_MS;
+    for (unsigned i = 0u; i < sizeof ALL_PATTERNS / sizeof ALL_PATTERNS[0]; i++) {
+        if (ALL_PATTERNS[i] != LED_OK) {
+            CHECK(lit_differs_from_pattern(ALL_PATTERNS[i], PRESS_MS, until, until) == 0u);
+        }
+    }
+}
+
+static void test_show_window_crosses_the_32_bit_ms_wrap(void) {
+    /* After about 49.7 days of uptime a press must still show for exactly 3 s, not end at once or stay on. */
+    const uint64_t press = (uint64_t)UINT32_MAX - 1000u;
+    const uint64_t until = press + GATE_LED_SHOW_MS;
+    CHECK(lit_ms(LED_OK, press, until, until) == GATE_LED_SHOW_MS);
+    CHECK(lit_differs_from_pattern(LED_OK, until, until + 60000u, until) == 0u);
+}
+
+static void test_old_press_does_not_come_back_after_the_32_bit_wrap(void) {
+    /* A press 2^32 ms ago must not light the LED again when the 32-bit clock comes round. */
+    const uint64_t until = PRESS_MS + GATE_LED_SHOW_MS;
+    const uint64_t later = PRESS_MS + ((uint64_t)1u << 32);
+    CHECK(lit_differs_from_pattern(LED_OK, later, later + GATE_LED_SHOW_MS, until) == 0u);
+}
+
 int main(void) {
     RUN_TEST(test_ok_when_everything_works);
     RUN_TEST(test_starting_wins_over_ok);
@@ -167,5 +234,10 @@ int main(void) {
     RUN_TEST(test_command_error_blinks_faster_than_awaiting);
     RUN_TEST(test_resetting_blinks_faster_than_command_error);
     RUN_TEST(test_patterns_keep_running_across_the_ms_wrap);
+    RUN_TEST(test_without_a_press_the_led_follows_the_pattern);
+    RUN_TEST(test_short_press_lights_a_healthy_device_steadily_for_3_s);
+    RUN_TEST(test_short_press_leaves_the_other_patterns_as_they_are);
+    RUN_TEST(test_show_window_crosses_the_32_bit_ms_wrap);
+    RUN_TEST(test_old_press_does_not_come_back_after_the_32_bit_wrap);
     return MINITEST_RESULT();
 }

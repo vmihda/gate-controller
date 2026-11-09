@@ -1,5 +1,6 @@
 // Host tests for gate_status: when the gate task calls its listener.
 #include <stdbool.h>
+#include <string.h>
 
 #include "gate_controller.h"
 #include "gate_status.h"
@@ -60,11 +61,32 @@ static void test_open_on_an_open_gate_leaves_the_status_unchanged_but_is_publish
     CHECK(gate_status_publish_due(&before, &after, true));
 }
 
+// The names go to the USB log; GATE_SIM prints them on the console, where the Wokwi scenarios match them.
+static void test_every_state_has_its_name(void) {
+    CHECK(strcmp(gate_state_name(GATE_STATE_UNKNOWN), "UNKNOWN") == 0);
+    CHECK(strcmp(gate_state_name(GATE_STATE_CLOSED), "CLOSED") == 0);
+    CHECK(strcmp(gate_state_name(GATE_STATE_NOT_CLOSED), "NOT_CLOSED") == 0);
+    CHECK(strcmp(gate_state_name(GATE_STATE_OPENING), "OPENING") == 0);
+    CHECK(strcmp(gate_state_name(GATE_STATE_CLOSING), "CLOSING") == 0);
+}
+
+static void test_every_error_has_its_name(void) {
+    CHECK(strcmp(gate_error_name(GATE_ERR_NONE), "NONE") == 0);
+    CHECK(strcmp(gate_error_name(GATE_ERR_UNKNOWN_STATE), "UNKNOWN_STATE") == 0);
+    CHECK(strcmp(gate_error_name(GATE_ERR_NO_CONFIRM), "NO_CONFIRM") == 0);
+    CHECK(strcmp(gate_error_name(GATE_ERR_WRONG_DIRECTION), "WRONG_DIRECTION") == 0);
+    CHECK(strcmp(gate_error_name(GATE_ERR_OBSTACLE), "OBSTACLE") == 0);
+    CHECK(strcmp(gate_error_name(GATE_ERR_UNEXPECTED_STOP), "UNEXPECTED_STOP") == 0);
+    CHECK(strcmp(gate_error_name(GATE_ERR_TRAVEL_TIMEOUT), "TRAVEL_TIMEOUT") == 0);
+}
+
 int main(void) {
     RUN_TEST(test_unchanged_status_without_a_command_is_not_published);
     RUN_TEST(test_every_field_change_is_published);
     RUN_TEST(test_a_taken_command_is_published_even_if_nothing_changed);
     RUN_TEST(test_close_on_a_closed_gate_leaves_the_status_unchanged_but_is_published);
     RUN_TEST(test_open_on_an_open_gate_leaves_the_status_unchanged_but_is_published);
+    RUN_TEST(test_every_state_has_its_name);
+    RUN_TEST(test_every_error_has_its_name);
     return MINITEST_RESULT();
 }

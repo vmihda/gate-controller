@@ -8,14 +8,14 @@
 #include <freertos/task.h>
 
 #include "board_config.h"
+#include "button_press.h"
+#include "clock_ms.h"
 
 namespace {
 
 const char *const TAG = "boot_button";
 
 constexpr uint32_t poll_ms = 20;
-constexpr uint32_t debounce_ms = 40;
-constexpr uint32_t long_press_ms = 5000;
 constexpr uint32_t task_stack_bytes = 4096;
 constexpr UBaseType_t task_priority = 2;
 
@@ -24,23 +24,20 @@ boot_button_callback_t s_on_long_press = nullptr;
 
 void button_task(void *)
 {
-    uint32_t held_ms = 0;
-    bool long_press_fired = false;
+    button_press_t press{};
+    button_press_init(&press);
     while (true) {
         vTaskDelay(pdMS_TO_TICKS(poll_ms));
-        if (gpio_get_level(board::boot_pin) == 0) {
-            held_ms += poll_ms;
-            if (held_ms >= long_press_ms && !long_press_fired) {
-                long_press_fired = true;
-                s_on_long_press();
-            }
-            continue;
-        }
-        if (held_ms >= debounce_ms && !long_press_fired) {
+        switch (button_press_sample(&press, gpio_get_level(board::boot_pin) == 0, clock_ms())) {
+        case BUTTON_EVENT_SHORT:
             s_on_short_press();
+            break;
+        case BUTTON_EVENT_LONG:
+            s_on_long_press();
+            break;
+        case BUTTON_EVENT_NONE:
+            break;
         }
-        held_ms = 0;
-        long_press_fired = false;
     }
 }
 

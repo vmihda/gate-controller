@@ -22,6 +22,10 @@ typedef struct gate_status {
  * written again. */
 bool gate_status_publish_due(const gate_status_t *published, const gate_status_t *now, bool command_taken);
 
+/* Names for the log, such as "NOT_CLOSED" and "OBSTACLE". */
+const char *gate_state_name(gate_state_t state);
+const char *gate_error_name(gate_error_t error);
+
 #ifdef __cplusplus
 }
 #endif

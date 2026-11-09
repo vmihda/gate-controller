@@ -28,4 +28,9 @@
 #define GATE_CONFIRM_TIMEOUT_MS 3000u /* expected reaction to a pulse, counted from the pulse end */
 #define GATE_MAX_TRAVEL_MS 60000u     /* longest recognized motion */
 
+/* Device LED and BOOT button, see the device LED and button section of the spec. */
+#define GATE_BUTTON_DEBOUNCE_MS 40u      /* shorter presses are contact bounce */
+#define GATE_BUTTON_LONG_PRESS_MS 5000u  /* Matter factory reset */
+#define GATE_LED_SHOW_MS 3000u           /* a short press shows the state this long */
+
 #endif /* GATE_CONFIG_H */

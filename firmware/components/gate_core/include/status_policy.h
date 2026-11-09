@@ -33,6 +33,12 @@ led_pattern_t status_policy_select(const status_inputs_t *in);
 // Whether the LED is lit for `pattern` at `now_ms`. Periodic in time, so the uint32_t wrap only shifts the phase.
 bool status_policy_led_on(led_pattern_t pattern, uint32_t now_ms);
 
+// Whether the LED is lit at `now_ms`, with a short BOOT press shown until `show_until_ms` (0: no press).
+// The press lights a healthy device (LED_OK, whose short flash every 30 s is easy to miss) steadily; every
+// other pattern already shows the state and stays as it is. Both times are the 64-bit uptime, so the
+// deadline never wraps.
+bool status_policy_led_lit(led_pattern_t pattern, uint64_t now_ms, uint64_t show_until_ms);
+
 #ifdef __cplusplus
 }
 #endif

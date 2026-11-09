@@ -10,6 +10,7 @@
 
 #include "board_config.h"
 #include "clock_ms.h"
+#include "gate_config.h"
 #include "gate_task.h"
 #include "status_policy.h"
 
@@ -20,7 +21,6 @@ const char *const TAG = "status_led";
 constexpr TickType_t refresh_period = pdMS_TO_TICKS(20);
 constexpr uint32_t task_stack_bytes = 2560;
 constexpr UBaseType_t task_priority = 2;
-constexpr uint64_t show_duration_ms = 3000;
 
 std::atomic<bool> s_resetting{false};
 std::atomic<bool> s_commissioned{false};
@@ -43,11 +43,7 @@ void status_led_task(void *)
             .wifi_connected = s_wifi_connected.load(),
             .started = gate.state != GATE_STATE_UNKNOWN,
         };
-        const led_pattern_t pattern = status_policy_select(&inputs);
-        const uint64_t now = uptime_ms();
-        const bool showing = now < s_show_until_ms.load();
-        // The pattern is periodic, so the 32-bit wrap of its time only shifts the phase.
-        write_led((pattern == LED_OK && showing) || status_policy_led_on(pattern, static_cast<uint32_t>(now)));
+        write_led(status_policy_led_lit(status_policy_select(&inputs), uptime_ms(), s_show_until_ms.load()));
         vTaskDelay(refresh_period);
     }
 }
@@ -71,7 +67,7 @@ esp_err_t status_led_start()
 
 void status_led_show_for_a_moment()
 {
-    s_show_until_ms.store(uptime_ms() + show_duration_ms);
+    s_show_until_ms.store(uptime_ms() + GATE_LED_SHOW_MS);
 }
 
 void status_led_set_resetting()

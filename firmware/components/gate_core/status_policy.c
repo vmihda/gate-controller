@@ -53,3 +53,8 @@ bool status_policy_led_on(led_pattern_t pattern, uint32_t now_ms) {
     }
     return false;
 }
+
+bool status_policy_led_lit(led_pattern_t pattern, uint64_t now_ms, uint64_t show_until_ms) {
+    /* The pattern is periodic, so the 32-bit wrap of its time only shifts the phase. */
+    return (pattern == LED_OK && now_ms < show_until_ms) || status_policy_led_on(pattern, (uint32_t)now_ms);
+}
