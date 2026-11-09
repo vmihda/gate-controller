@@ -1,6 +1,7 @@
 #include <initializer_list>
 
 #include <driver/gpio.h>
+#include <esp_check.h>
 #include <esp_log.h>
 #include <esp_system.h>
 #include <freertos/FreeRTOS.h>
@@ -30,6 +31,19 @@ const char *const TAG = "app_main";
 
 // Lets the very fast blink be seen before the device restarts.
 constexpr TickType_t reset_signal_time = pdMS_TO_TICKS(1500);
+
+// A full NVS, or one written by a newer format, cannot be opened: erase it and start again rather than
+// boot-loop a unit far away. That loses the Home pairing, so it is an error in the log.
+esp_err_t init_nvs()
+{
+    esp_err_t err = nvs_flash_init();
+    if (err == ESP_ERR_NVS_NO_FREE_PAGES || err == ESP_ERR_NVS_NEW_VERSION_FOUND) {
+        ESP_LOGE(TAG, "NVS cannot be opened (%s): erasing it, the Home pairing is lost", esp_err_to_name(err));
+        ESP_RETURN_ON_ERROR(nvs_flash_erase(), TAG, "NVS erase");
+        err = nvs_flash_init();
+    }
+    return err;
+}
 
 void select_builtin_antenna()
 {
@@ -90,7 +104,7 @@ extern "C" void app_main()
     // First of all: D1 low and owned by relay_out (the demo build has no relay, see demo_gate.h).
     ESP_ERROR_CHECK(relay_out_init());
     log_reset_reason();
-    ESP_ERROR_CHECK(nvs_flash_init());
+    ESP_ERROR_CHECK(init_nvs());  // after relay_out_init: D1 is already driven low
     select_builtin_antenna();
 
     ESP_ERROR_CHECK(flash_in_init());

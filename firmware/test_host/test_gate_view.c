@@ -148,6 +148,24 @@ static void test_target_returns_to_the_position_after_a_failed_command(void) {
     CHECK(target == GATE_POSITION_CLOSED);
 }
 
+// Final review M-1: a two-state display (the Door Lock candidate) shows "shut" only when the gate is
+// closed and still; any motion, including the opening that starts from closed, shows it open.
+static void test_shut_only_when_closed_and_still(void) {
+    bool shut = true;
+    gate_view_t v = fresh();
+    CHECK(!gate_view_shut(&v, &shut));  // nothing known yet: leave the display as it is
+    v = settled(GATE_STATE_CLOSED);
+    CHECK(gate_view_shut(&v, &shut) && shut);
+    gate_view_update(&v, GATE_STATE_OPENING, false, GATE_ERR_NONE);
+    CHECK(gate_view_shut(&v, &shut) && !shut);
+    v = settled(GATE_STATE_NOT_CLOSED);
+    CHECK(gate_view_shut(&v, &shut) && !shut);
+    gate_view_update(&v, GATE_STATE_CLOSING, false, GATE_ERR_NONE);
+    CHECK(gate_view_shut(&v, &shut) && !shut);
+    gate_view_update(&v, GATE_STATE_CLOSED, false, GATE_ERR_NONE);
+    CHECK(gate_view_shut(&v, &shut) && shut);
+}
+
 int main(void) {
     RUN_TEST(test_position_is_unknown_until_the_first_recognized_state);
     RUN_TEST(test_closed_is_closed);
@@ -163,5 +181,6 @@ int main(void) {
     RUN_TEST(test_target_follows_the_motion);
     RUN_TEST(test_target_is_left_to_the_command_before_the_gate_moves);
     RUN_TEST(test_target_returns_to_the_position_after_a_failed_command);
+    RUN_TEST(test_shut_only_when_closed_and_still);
     return MINITEST_RESULT();
 }

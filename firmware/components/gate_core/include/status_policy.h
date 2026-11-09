@@ -30,6 +30,10 @@ typedef struct {
 // "awaiting commissioning", so an uncommissioned device shows the latter even before `started`.
 led_pattern_t status_policy_select(const status_inputs_t *in);
 
+// The `started` input: true from the first recognized gate state on. The decoder reports UNKNOWN at the
+// start and end of every motion, which must not bring the "starting" pattern back.
+bool status_policy_started(bool started_before, bool state_recognized);
+
 // Whether the LED is lit for `pattern` at `now_ms`. Periodic in time, so the uint32_t wrap only shifts the phase.
 bool status_policy_led_on(led_pattern_t pattern, uint32_t now_ms);
 

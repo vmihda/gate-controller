@@ -86,6 +86,10 @@ esp_err_t drive_relay_pin_low()
 //   it can only have driven an RMT output that was not routed to D1. The delay counts from here, not
 //   from the boot, so it does not depend on the restart resetting the systimer behind esp_timer
 //   (ESP-IDF resets it, Wokwi does not).
+//   On ESP32-S3 the restart drops APB to the XTAL clock until the app restores the PLL, so the tail of
+//   a leftover pulse runs at half rate and the contact can stay closed longer than 819 ms, by about the
+//   ROM and bootloader time; that is still well under 1.5 s, and the handover counts from here, after
+//   the boot, so it still comes after the tail.
 static_assert(RMT_LL_GET(INST_NUM) == 1, "one RMT group, id 0");
 constexpr int rmt_group = 0;
 constexpr uint64_t rmt_handover_delay_ms = 1000;

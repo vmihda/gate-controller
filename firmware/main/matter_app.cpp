@@ -356,8 +356,9 @@ bool show(const gate_view_t &view, gate_error_t)
 // ============================================================================================================
 // Door Lock (device type 0x000A), Door Lock cluster 0x0101, no optional features.
 // Attributes (zzz_generated/app-common/clusters/DoorLock/AttributeIds.h): LockState 0x0000; event
-// DoorLockAlarm 0x0000 (EventIds.h). Closed is Locked, open is Unlocked. The lock has no moving state, so
-// LockState keeps the last stationary state while the gate moves.
+// DoorLockAlarm 0x0000 (EventIds.h). The lock has no moving state: Locked only while the gate is closed and
+// still, Unlocked as soon as a motion is recognized or the gate is open (gate_view_shut), so an opening
+// gate does not stay "locked" until it stops.
 // ============================================================================================================
 #elif CONFIG_GATE_ENDPOINT_DOOR_LOCK
 namespace DoorLock = chip::app::Clusters::DoorLock;
@@ -379,9 +380,9 @@ endpoint_t *create_gate_endpoint(node_t *node)
 bool show(const gate_view_t &view, gate_error_t shown_error)
 {
     DoorLockServer &server = DoorLockServer::Instance();
-    if (view.position != GATE_POSITION_UNKNOWN &&
-        !server.SetLockState(s_endpoint,
-                             view.position == GATE_POSITION_CLOSED ? DlLockState::kLocked : DlLockState::kUnlocked)) {
+    bool shut = false;
+    if (gate_view_shut(&view, &shut) &&
+        !server.SetLockState(s_endpoint, shut ? DlLockState::kLocked : DlLockState::kUnlocked)) {
         ESP_LOGE(TAG, "Door Lock LockState failed");
     }
     if (view.error != GATE_ERR_NONE && view.error != shown_error &&

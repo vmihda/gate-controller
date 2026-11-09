@@ -10,8 +10,9 @@ WOKWI_CLI="${WOKWI_CLI:-$HOME/.wokwi/bin/wokwi-cli}"
 TIMEOUT_MS="${TIMEOUT_MS:-120000}"  # simulated time per scenario
 OUT=out
 # Chopped FLASH variants: chop_hz and chop_duty of the chip. 100 Hz is rectified 50 Hz mains;
-# 50 Hz at 30 % is the edge of the supported range in the spec.
-CHOP_VARIANTS=("100 30" "50 30")
+# 50 Hz at 50 % (10 ms gaps) is the corner of the spec envelope; 50 Hz at 30 % (14 ms gaps) is a margin
+# beyond the spec envelope.
+CHOP_VARIANTS=("100 30" "50 50" "50 30")
 
 : "${WOKWI_CLI_TOKEN:?set WOKWI_CLI_TOKEN, see README.md}"
 [[ -f ../../firmware/build-s3/flasher_args.json ]] || { echo "firmware/build-s3 is missing, see README.md" >&2; exit 1; }

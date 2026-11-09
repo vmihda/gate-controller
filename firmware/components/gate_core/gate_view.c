@@ -57,3 +57,12 @@ bool gate_view_target(const gate_view_t *v, gate_position_t *target)
     *target = v->position;
     return true;
 }
+
+bool gate_view_shut(const gate_view_t *v, bool *shut)
+{
+    if (v->motion == GATE_MOTION_NONE && v->position == GATE_POSITION_UNKNOWN) {
+        return false;
+    }
+    *shut = v->motion == GATE_MOTION_NONE && v->position == GATE_POSITION_CLOSED;
+    return true;
+}

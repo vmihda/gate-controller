@@ -185,16 +185,39 @@ static void test_open_from_closing(void)
 
 static void test_open_when_not_closed_is_noop(void)
 {
-    const gate_state_t states[] = {GATE_STATE_NOT_CLOSED, GATE_STATE_OPENING};
-    for (size_t i = 0; i < sizeof states / sizeof states[0]; i++) {
+    rig_t r;
+    rig_init(&r);
+    rig_run(&r, GATE_STATE_NOT_CLOSED, LEAD_MS);
+    rig_command(&r, GATE_CMD_OPEN);
+    rig_run(&r, GATE_STATE_NOT_CLOSED, TICK_MS);
+    check_done(&r, GATE_ERR_NONE);
+    rig_run(&r, GATE_STATE_NOT_CLOSED, LONG_MS);
+    CHECK(r.pulses == 0u);
+}
+
+// Final review I-1: OPEN while the gate opens sends no pulse but stays active until the gate is open, so
+// whatever happens on the way is still reported: a stop counts as open, closing gets the reserved stop.
+static void test_open_while_opening_watches_the_travel(void)
+{
+    {
         rig_t r;
-        rig_init(&r);
-        rig_run(&r, states[i], LEAD_MS);
+        rig_init_moving(&r, GATE_STATE_OPENING);
         rig_command(&r, GATE_CMD_OPEN);
-        rig_run(&r, states[i], TICK_MS);
+        rig_run(&r, GATE_STATE_OPENING, TRAVEL_MS);
+        CHECK(gate_controller_busy(&r.ctl));
+        rig_run_lm(&r, GATE_STATE_NOT_CLOSED, GATE_MOTION_OPENING, TICK_MS);
         check_done(&r, GATE_ERR_NONE);
-        rig_run(&r, states[i], LONG_MS);
         CHECK(r.pulses == 0u);
+    }
+    {
+        rig_t r;
+        rig_init_moving(&r, GATE_STATE_OPENING);
+        rig_command(&r, GATE_CMD_OPEN);
+        rig_run(&r, GATE_STATE_OPENING, TRAVEL_MS / 4u);
+        rig_run(&r, GATE_STATE_UNKNOWN, SETTLE_MS);
+        rig_run(&r, GATE_STATE_CLOSING, CONFIRM_RUN_MS);
+        CHECK(r.pulses == 1u);
+        check_done(&r, GATE_ERR_WRONG_DIRECTION);
     }
 }
 
@@ -267,15 +290,46 @@ static void test_close_from_opening(void)
 
 static void test_close_when_closed_is_noop(void)
 {
-    const gate_state_t states[] = {GATE_STATE_CLOSED, GATE_STATE_CLOSING};
-    for (size_t i = 0; i < sizeof states / sizeof states[0]; i++) {
+    rig_t r;
+    rig_init(&r);
+    rig_run(&r, GATE_STATE_CLOSED, LEAD_MS);
+    rig_command(&r, GATE_CMD_CLOSE);
+    rig_run(&r, GATE_STATE_CLOSED, TICK_MS);
+    check_done(&r, GATE_ERR_NONE);
+    rig_run(&r, GATE_STATE_CLOSED, LONG_MS);
+    CHECK(r.pulses == 0u);
+}
+
+// Final review I-1: CLOSE while the gate closes sends no pulse but stays active until the gate is closed:
+// an obstacle reversal on the way is OBSTACLE, a stop short of closed is UNEXPECTED_STOP.
+static void test_close_while_closing_watches_the_travel(void)
+{
+    {
         rig_t r;
-        rig_init(&r);
-        rig_run(&r, states[i], LEAD_MS);
+        rig_init_moving(&r, GATE_STATE_CLOSING);
         rig_command(&r, GATE_CMD_CLOSE);
-        rig_run(&r, states[i], TICK_MS);
+        rig_run(&r, GATE_STATE_CLOSING, TRAVEL_MS);
+        CHECK(gate_controller_busy(&r.ctl));
+        rig_run_lm(&r, GATE_STATE_CLOSED, GATE_MOTION_CLOSING, TICK_MS);
         check_done(&r, GATE_ERR_NONE);
-        rig_run(&r, states[i], LONG_MS);
+    }
+    {
+        rig_t r;
+        rig_init_moving(&r, GATE_STATE_CLOSING);
+        rig_command(&r, GATE_CMD_CLOSE);
+        rig_run(&r, GATE_STATE_CLOSING, TRAVEL_MS / 2u);
+        rig_run(&r, GATE_STATE_OPENING, TICK_MS);
+        check_done(&r, GATE_ERR_OBSTACLE);
+    }
+    {
+        rig_t r;
+        rig_init_moving(&r, GATE_STATE_CLOSING);
+        rig_command(&r, GATE_CMD_CLOSE);
+        rig_run(&r, GATE_STATE_CLOSING, TRAVEL_MS / 2u);
+        rig_run(&r, GATE_STATE_UNKNOWN, SETTLE_MS);
+        rig_run_lm(&r, GATE_STATE_NOT_CLOSED, GATE_MOTION_CLOSING, TICK_MS);
+        check_done(&r, GATE_ERR_UNEXPECTED_STOP);
+        rig_run_lm(&r, GATE_STATE_NOT_CLOSED, GATE_MOTION_CLOSING, LONG_MS);
         CHECK(r.pulses == 0u);
     }
 }
@@ -993,6 +1047,29 @@ static void test_stop_pulse_goes_out_once_an_edge_is_fresh_again(void)
     CHECK(r.pulses == 1u);
 }
 
+// A repeat of the running command (a double tap in Home) leaves the running plan alone. Replaced, OPEN
+// would lose that its own stop left the gate halfway and finish there, as halfway counts as open.
+static void test_repeated_command_keeps_the_running_plan(void)
+{
+    rig_t r;
+    rig_init_moving(&r, GATE_STATE_CLOSING);
+    rig_command(&r, GATE_CMD_OPEN);
+    rig_run(&r, GATE_STATE_CLOSING, REACTION_MS);
+    CHECK(r.pulses == 1u);
+    rig_run(&r, GATE_STATE_UNKNOWN, SETTLE_MS);
+    rig_run_lm(&r, GATE_STATE_NOT_CLOSED, GATE_MOTION_CLOSING, TICK_MS);
+    gate_controller_command(&r.ctl, GATE_CMD_OPEN, r.now_ms);  // the repeat, while our stop holds the gate
+    rig_run_lm(&r, GATE_STATE_NOT_CLOSED, GATE_MOTION_CLOSING, PULSE_SPACING_MS);
+    CHECK(r.pulses == 2u);
+    CHECK(r.pulse_at[1] == PULSE_SPACING_MS);  // the first one went out at 0
+    CHECK(gate_controller_busy(&r.ctl));
+    rig_run(&r, GATE_STATE_UNKNOWN, RECOGNIZE_MS);
+    rig_run(&r, GATE_STATE_OPENING, TRAVEL_MS);
+    rig_run_lm(&r, GATE_STATE_NOT_CLOSED, GATE_MOTION_OPENING, TICK_MS);
+    check_done(&r, GATE_ERR_NONE);
+    CHECK(r.pulses == 2u);
+}
+
 int main(void)
 {
     const uint32_t starts[] = {0u, UINT32_MAX - WRAP_MARGIN_MS};
@@ -1005,6 +1082,8 @@ int main(void)
         RUN_TEST(test_close_after_stopped_closing);
         RUN_TEST(test_close_from_opening);
         RUN_TEST(test_close_when_closed_is_noop);
+        RUN_TEST(test_close_while_closing_watches_the_travel);
+        RUN_TEST(test_open_while_opening_watches_the_travel);
         RUN_TEST(test_unknown_waits_then_acts);
         RUN_TEST(test_unknown_times_out);
         RUN_TEST(test_open_wrong_direction_stops_once);
@@ -1019,6 +1098,7 @@ int main(void)
         RUN_TEST(test_travel_timeout);
         RUN_TEST(test_unknown_during_travel);
         RUN_TEST(test_new_command_replaces_active);
+        RUN_TEST(test_repeated_command_keeps_the_running_plan);
         RUN_TEST(test_pending_pulse_holds_in_unknown);
         RUN_TEST(test_budget_is_per_command);
         RUN_TEST(test_pulse_gap_and_budget);

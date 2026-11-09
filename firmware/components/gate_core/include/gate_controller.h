@@ -72,7 +72,8 @@ typedef struct gate_controller {
 
 /* `pulse` starts the relay pulses; it is called only from gate_controller_step. NULL refuses every pulse. */
 void gate_controller_init(gate_controller_t *c, uint32_t now_ms, gate_pulse_fn pulse, void *pulse_ctx);
-/* Starts a command; replaces an active one. The pulse gap from the previous pulse is still kept. */
+/* Starts a command; replaces an active one. The same command as the active one changes nothing, so a
+ * double tap keeps the running plan. The pulse gap from the previous pulse is still kept. */
 void gate_controller_command(gate_controller_t *c, gate_cmd_t cmd, uint32_t now_ms);
 /* Call every 10 ms with the decoder's current state, after the decoder's tick at the same time.
  * When a pulse is due, the step starts it through `pulse` and returns true if the relay accepted it.

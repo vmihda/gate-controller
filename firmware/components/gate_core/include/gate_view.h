@@ -30,6 +30,9 @@ bool gate_view_active(const gate_view_t *v);
 /* Where the gate is heading: the motion's direction, else the position. False while a command waits for the
  * gate to move: the target the command set stays. */
 bool gate_view_target(const gate_view_t *v, gate_position_t *target);
+/* For a display with only "shut" and "open" (the Door Lock candidate): shut only while closed and still,
+ * open while moving or open. False while nothing is known yet: leave the display as it is. */
+bool gate_view_shut(const gate_view_t *v, bool *shut);
 
 #ifdef __cplusplus
 }

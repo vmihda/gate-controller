@@ -86,14 +86,18 @@ static bool unknown_too_long(const gate_controller_t *c, uint32_t now_ms)
     return c->unknown_timing && elapsed(now_ms, c->unknown_since_ms) >= GATE_UNKNOWN_WAIT_MS;
 }
 
-/* The table of the spec for the first recognized state. */
+/* The table of the spec for the first recognized state. A gate already moving toward the target gets no
+ * pulse, but the command stays active through the travel, so an obstacle or a stop on the way is still
+ * reported (final review I-1). Called only with a recognized state. */
 static void start_plan(gate_controller_t *c, gate_state_t state, gate_motion_t last_motion, uint32_t now_ms)
 {
     if (c->cmd == GATE_CMD_OPEN) {
         switch (state) {
         case GATE_STATE_CLOSED: plan_pulse(c, GATE_KIND_OPEN_GO, state, now_ms); break;
         case GATE_STATE_CLOSING: plan_pulse(c, GATE_KIND_OPEN_STOP, state, now_ms); break;
-        default: finish(c, GATE_ERR_NONE); break;  /* NOT_CLOSED or OPENING */
+        case GATE_STATE_OPENING: start_travel(c, now_ms); break;
+        case GATE_STATE_NOT_CLOSED: finish(c, GATE_ERR_NONE); break;  /* halfway counts as open */
+        case GATE_STATE_UNKNOWN: break;                               /* not reached */
         }
         return;
     }
@@ -102,7 +106,9 @@ static void start_plan(gate_controller_t *c, gate_state_t state, gate_motion_t l
         plan_pulse(c, last_motion == GATE_MOTION_CLOSING ? GATE_KIND_CLOSE_REVERSE : GATE_KIND_CLOSE_GO, state, now_ms);
         break;
     case GATE_STATE_OPENING: plan_pulse(c, GATE_KIND_CLOSE_STOP, state, now_ms); break;
-    default: finish(c, GATE_ERR_NONE); break;  /* CLOSED or CLOSING */
+    case GATE_STATE_CLOSING: start_travel(c, now_ms); break;
+    case GATE_STATE_CLOSED: finish(c, GATE_ERR_NONE); break;
+    case GATE_STATE_UNKNOWN: break;  /* not reached */
     }
 }
 
@@ -185,6 +191,9 @@ void gate_controller_init(gate_controller_t *c, uint32_t now_ms, gate_pulse_fn p
 
 void gate_controller_command(gate_controller_t *c, gate_cmd_t cmd, uint32_t now_ms)
 {
+    if (c->active && c->cmd == cmd) {
+        return;  /* the same command again (a double tap): the running plan goes on */
+    }
     c->active = true;
     c->cmd = cmd;
     c->pulses = 0;

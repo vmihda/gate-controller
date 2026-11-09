@@ -33,6 +33,10 @@ led_pattern_t status_policy_select(const status_inputs_t *in) {
     return LED_OK;
 }
 
+bool status_policy_started(bool started_before, bool state_recognized) {
+    return started_before || state_recognized;
+}
+
 bool status_policy_led_on(led_pattern_t pattern, uint32_t now_ms) {
     switch (pattern) {
     case LED_RESETTING:

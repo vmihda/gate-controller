@@ -34,14 +34,16 @@ void write_led(bool on)
 
 void status_led_task(void *)
 {
+    bool started = false;
     while (true) {
         const gate_status_t gate = gate_task_status();
+        started = status_policy_started(started, gate.state != GATE_STATE_UNKNOWN);
         const status_inputs_t inputs = {
             .resetting = s_resetting.load(),
             .command_error = gate.error != GATE_ERR_NONE,
             .commissioned = s_commissioned.load(),
             .wifi_connected = s_wifi_connected.load(),
-            .started = gate.state != GATE_STATE_UNKNOWN,
+            .started = started,
         };
         write_led(status_policy_led_lit(status_policy_select(&inputs), uptime_ms(), s_show_until_ms.load()));
         vTaskDelay(refresh_period);

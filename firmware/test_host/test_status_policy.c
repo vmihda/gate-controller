@@ -218,6 +218,18 @@ static void test_old_press_does_not_come_back_after_the_32_bit_wrap(void) {
     CHECK(lit_differs_from_pattern(LED_OK, later, later + GATE_LED_SHOW_MS, until) == 0u);
 }
 
+// Final review M-2: "started" latches on the first recognized state. The decoder reports UNKNOWN at the
+// start and end of every gate motion; that must not bring back the steady "starting" LED.
+static void test_started_latches_on_the_first_recognized_state(void) {
+    bool started = false;
+    started = status_policy_started(started, false);
+    CHECK(!started);
+    started = status_policy_started(started, true);
+    CHECK(started);
+    started = status_policy_started(started, false);
+    CHECK(started);
+}
+
 int main(void) {
     RUN_TEST(test_ok_when_everything_works);
     RUN_TEST(test_starting_wins_over_ok);
@@ -239,5 +251,6 @@ int main(void) {
     RUN_TEST(test_short_press_leaves_the_other_patterns_as_they_are);
     RUN_TEST(test_show_window_crosses_the_32_bit_ms_wrap);
     RUN_TEST(test_old_press_does_not_come_back_after_the_32_bit_wrap);
+    RUN_TEST(test_started_latches_on_the_first_recognized_state);
     return MINITEST_RESULT();
 }

@@ -308,12 +308,12 @@ static void test_repeated_command_adds_no_pulse(void)
                 bench_t b;
                 bench_init(&b, 0, 0, NEAR_WRAP_START_MS);
                 set_up_pose(&b, &POSES[i]);
+                const int32_t position_before = nice_sim_position_permille(&b.nice);
                 run_repeated_command(&b, CMDS[c], REPEAT_MS[r]);
 
                 const int failures_before = minitest_failures;
                 CHECK(b.pulse_count <= once.pulse_count);
-                CHECK(gate_controller_last_error(&b.controller) == GATE_ERR_NONE);
-                check_common_invariants(&b);
+                check_final(&b, CMDS[c], CMDS[c] == GATE_CMD_OPEN && POSES[i].stopped_midway, position_before);
                 if (minitest_failures != failures_before) {
                     printf("  pose: %s, cmd %s, repeat every %u ms, pulses %u (once: %u), error %d\n", POSES[i].name,
                            CMDS[c] == GATE_CMD_OPEN ? "open" : "close", (unsigned)REPEAT_MS[r],
@@ -744,6 +744,76 @@ static void test_stop_after_the_gate_stopped_unseen_is_withheld(void)
     }
 }
 
+/* Final review I-1, probe 1: CLOSE, then CLOSE again 4 s later while the gate closes (a double tap in
+ * Home), then an obstacle. The second CLOSE must keep watching the travel, so the obstacle is reported. */
+static void test_double_close_then_obstacle_is_reported(void)
+{
+    bench_t b;
+    bench_init(&b, 0, 0, START_MS);
+    bench_run(&b, SETTLE_MS);
+    wall_press(&b, 200);
+    bench_run(&b, 16000);  /* fully open */
+    gate_controller_command(&b.controller, GATE_CMD_CLOSE, b.now);
+    bench_run(&b, 4000);
+    CHECK(flash_decoder_state(&b.decoder) == GATE_STATE_CLOSING);
+    gate_controller_command(&b.controller, GATE_CMD_CLOSE, b.now);
+    bench_run(&b, 1000);
+    CHECK(gate_controller_busy(&b.controller));
+    nice_sim_obstacle(&b.nice, b.now);
+    bench_run(&b, 20000);
+    CHECK(b.pulse_count == 1u);
+    CHECK(gate_controller_last_error(&b.controller) == GATE_ERR_OBSTACLE);
+    CHECK(!gate_controller_busy(&b.controller));
+    CHECK(nice_sim_state(&b.nice) == NICE_SIM_STOPPED);
+    check_common_invariants(&b);
+}
+
+/* Probe 2: the wall button starts closing, CLOSE comes from Home, then an obstacle. */
+static void test_close_during_wall_closing_then_obstacle_is_reported(void)
+{
+    bench_t b;
+    bench_init(&b, 0, 0, START_MS);
+    bench_run(&b, SETTLE_MS);
+    wall_press(&b, 200);
+    bench_run(&b, 16000);  /* fully open */
+    wall_press(&b, 200);
+    bench_run(&b, 3000);   /* closing, recognized */
+    CHECK(flash_decoder_state(&b.decoder) == GATE_STATE_CLOSING);
+    gate_controller_command(&b.controller, GATE_CMD_CLOSE, b.now);
+    bench_run(&b, 1000);
+    CHECK(gate_controller_busy(&b.controller));
+    nice_sim_obstacle(&b.nice, b.now);
+    bench_run(&b, 20000);
+    CHECK(b.pulse_count == 0u);
+    CHECK(gate_controller_last_error(&b.controller) == GATE_ERR_OBSTACLE);
+    CHECK(!gate_controller_busy(&b.controller));
+    check_common_invariants(&b);
+}
+
+/* Probe 3, the OPEN mirror: the wall button starts opening, OPEN comes from Home, then the wall button
+ * stops the gate and at once starts it closing. OPEN must keep watching and stop the closing once. */
+static void test_open_during_wall_opening_then_closing_is_stopped(void)
+{
+    bench_t b;
+    bench_init(&b, 0, 0, START_MS);
+    bench_run(&b, SETTLE_MS);
+    wall_press(&b, 200);
+    bench_run(&b, 3000);   /* opening, recognized */
+    CHECK(flash_decoder_state(&b.decoder) == GATE_STATE_OPENING);
+    gate_controller_command(&b.controller, GATE_CMD_OPEN, b.now);
+    bench_run(&b, 1000);
+    CHECK(gate_controller_busy(&b.controller));
+    wall_press(&b, 100);   /* stop */
+    bench_run(&b, 200);
+    wall_press(&b, 100);   /* close, before the decoder sees the stop */
+    bench_run(&b, 10000);
+    CHECK(b.pulse_count == 1u);
+    CHECK(gate_controller_last_error(&b.controller) == GATE_ERR_WRONG_DIRECTION);
+    CHECK(!gate_controller_busy(&b.controller));
+    CHECK(nice_sim_state(&b.nice) == NICE_SIM_STOPPED);
+    check_common_invariants(&b);
+}
+
 int main(void)
 {
     RUN_TEST(test_open_from_every_pose);
@@ -763,5 +833,8 @@ int main(void)
     RUN_TEST(test_stop_refused_past_the_due_limit_is_still_sent);
     RUN_TEST(test_stop_refused_until_the_gate_closes_ends_without_pulse);
     RUN_TEST(test_stop_after_the_gate_stopped_unseen_is_withheld);
+    RUN_TEST(test_double_close_then_obstacle_is_reported);
+    RUN_TEST(test_close_during_wall_closing_then_obstacle_is_reported);
+    RUN_TEST(test_open_during_wall_opening_then_closing_is_stopped);
     return MINITEST_RESULT();
 }
