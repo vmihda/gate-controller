@@ -1,4 +1,4 @@
-/* Timing constants derived from flash_timing.h. Change the numbers there, not here. */
+/* Timing constants. Signal-derived values come from flash_timing.h: change the numbers there, not here. */
 #ifndef GATE_CONFIG_H
 #define GATE_CONFIG_H
 
@@ -19,5 +19,13 @@
                                     ? FLASH_BLINK_DUTY_PCT : (100u - FLASH_BLINK_DUTY_PCT))
 #define GATE_STEADY_AFTER_MS                                                          \
     ((3u * FLASH_SLOW_PERIOD_MS * GATE_LONGEST_PHASE_PCT * (100u + FLASH_PERIOD_TOLERANCE_PCT) + 19999u) / 20000u)
+
+/* Command handling, see the commands section of the spec. */
+#define GATE_PULSE_MS 500u            /* relay pulse length */
+#define GATE_PULSE_GAP_MS 1000u       /* minimum pause from the end of one pulse to the start of the next */
+#define GATE_MAX_PULSES 3u            /* per command */
+#define GATE_UNKNOWN_WAIT_MS (2u * FLASH_SLOW_PERIOD_MS)  /* longest wait for a recognized state */
+#define GATE_CONFIRM_TIMEOUT_MS 3000u /* expected reaction to a pulse, counted from the pulse end */
+#define GATE_MAX_TRAVEL_MS 60000u     /* longest recognized motion */
 
 #endif /* GATE_CONFIG_H */

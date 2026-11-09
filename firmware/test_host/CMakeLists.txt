@@ -21,3 +21,4 @@ function(add_host_test name)
 endfunction()
 
 add_host_test(test_flash_decoder ${GATE_CORE_DIR}/flash_decoder.c)
+add_host_test(test_gate_controller ${GATE_CORE_DIR}/gate_controller.c)
