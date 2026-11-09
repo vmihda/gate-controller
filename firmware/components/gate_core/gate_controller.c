@@ -1,5 +1,7 @@
 #include "gate_controller.h"
 
+#include <stddef.h>
+
 #include "gate_config.h"
 
 /* The longest plan (CLOSE after a stopped closing) needs three pulses; OPEN needs at most two
@@ -158,7 +160,7 @@ static bool try_fire(gate_controller_t *c, gate_state_t state, uint32_t now_ms)
         finish(c, GATE_ERR_NO_CONFIRM);
         return false;
     }
-    if (!c->pulse(c->pulse_ctx)) {
+    if (c->pulse == NULL || !c->pulse(c->pulse_ctx)) {
         return false;  /* refused, nothing started: still due, asked again on the next step */
     }
     c->pulses++;
@@ -211,19 +213,23 @@ bool gate_controller_step(gate_controller_t *c, gate_state_t state, gate_motion_
         }
         break;
     case GATE_PHASE_PULSE:
-        if (elapsed(now_ms, c->phase_ms) >= DUE_LIMIT_MS) {
-            /* Bounds every wait for a due pulse, also a motion reading that keeps breaking into UNKNOWN. */
-            finish(c, c->pulse_kind == GATE_KIND_WRONG_STOP ? GATE_ERR_WRONG_DIRECTION : GATE_ERR_NO_CONFIRM);
+        if (c->pulse_kind == GATE_KIND_WRONG_STOP) {
+            /* Ruling R: the stop stays due while the gate may still close against OPEN, so neither a relay
+             * that keeps refusing nor UNKNOWN drops it; the travel limit is the last bound. */
+            if (elapsed(now_ms, c->phase_ms) >= GATE_MAX_TRAVEL_MS) {
+                finish(c, GATE_ERR_TRAVEL_TIMEOUT);
+            } else if (state != GATE_STATE_UNKNOWN && state != c->pulse_from) {
+                finish(c, GATE_ERR_WRONG_DIRECTION);  /* no longer closing: nothing to stop */
+            }
+        } else if (elapsed(now_ms, c->phase_ms) >= DUE_LIMIT_MS) {
+            /* Bounds every other wait for a due pulse, also a motion reading that keeps breaking into UNKNOWN. */
+            finish(c, GATE_ERR_NO_CONFIRM);
         } else if (state == GATE_STATE_UNKNOWN) {
             if (unknown_too_long(c, now_ms)) {
                 finish(c, GATE_ERR_UNKNOWN_STATE);
             }
         } else if (state != c->pulse_from) {
-            if (c->pulse_kind == GATE_KIND_WRONG_STOP) {
-                finish(c, GATE_ERR_WRONG_DIRECTION);  /* no longer closing: nothing to stop */
-            } else {
-                on_unplanned(c, state, now_ms);
-            }
+            on_unplanned(c, state, now_ms);
         }
         break;
     case GATE_PHASE_AWAIT:

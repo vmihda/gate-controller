@@ -34,6 +34,7 @@ typedef struct {
     uint32_t relay_refusals;
     uint32_t late_stamp_pulse;  /* 1-based number of an accepted pulse whose start relay_out stamps late, 0 = none */
     uint32_t late_stamp_ms;     /* how late: the task was preempted right after the start */
+    bool relay_down;            /* relay_out refuses every pulse while set */
 } bench_t;
 
 static bool bench_relay(void *ctx);
@@ -55,7 +56,7 @@ static void bench_init(bench_t *b, uint16_t chop_hz, uint8_t chop_duty_pct, uint
  * accept every pulse the controller asks for. */
 static bool start_pulse(bench_t *b)
 {
-    if (!pulse_spacing_allows(&b->relay_spacing, b->now)) {
+    if (b->relay_down || !pulse_spacing_allows(&b->relay_spacing, b->now)) {
         b->relay_refusals++;
         return false;
     }
@@ -595,6 +596,102 @@ static void test_flickering_motion_reading_ends_the_command(void)
     }
 }
 
+/* Codex hardening round 3: the same OPEN that turns into closing as in
+ * test_refused_stop_pulse_is_retried, but relay_out refuses every pulse until the reserved stop has been
+ * due for GATE_CONFIRM_TIMEOUT_MS. The stop must stay due and go out once the relay recovers. */
+static void set_up_open_that_closes(bench_t *b)
+{
+    bench_run(b, SETTLE_MS);
+    wall_press(b, 200);
+    bench_run(b, 16000);  /* fully open */
+    wall_press(b, 200);
+    bench_run(b, 5000);   /* closing, recognized and confirmed */
+    gate_controller_command(&b->controller, GATE_CMD_OPEN, b->now);
+    bench_run(b, 600);
+    wall_press(b, 100);
+    bench_run(b, 100);
+    wall_press(b, 100);   /* opened 200 ms and stopped again: OPEN's next pulse closes */
+}
+
+/* The reserved stop is due: phase and kind are read from the controller for that. */
+static bool wrong_stop_due(const bench_t *b)
+{
+    return b->controller.active && b->controller.phase == GATE_PHASE_PULSE &&
+           b->controller.pulse_kind == GATE_KIND_WRONG_STOP;
+}
+
+static void test_stop_refused_past_the_due_limit_is_still_sent(void)
+{
+    const uint32_t starts[] = {0u, UINT32_MAX - 23000u};
+    for (uint32_t i = 0; i < sizeof starts / sizeof starts[0]; i++) {
+        bench_t b;
+        bench_init(&b, 0, 0, starts[i]);
+        set_up_open_that_closes(&b);
+        bool due_seen = false;
+        uint32_t planned_ms = 0;
+        for (uint32_t t = 0; t < 8000u; t += 10u) {
+            if (!due_seen && wrong_stop_due(&b)) {
+                due_seen = true;
+                planned_ms = b.controller.phase_ms;
+            }
+            b.relay_down = due_seen && b.now - planned_ms <= GATE_CONFIRM_TIMEOUT_MS;
+            bench_run(&b, 10);
+        }
+
+        const int failures_before = minitest_failures;
+        CHECK(due_seen);
+        CHECK(b.relay_refusals > 0u);
+        CHECK(b.pulse_count == 3u);
+        CHECK(nice_sim_state(&b.nice) == NICE_SIM_STOPPED);
+        CHECK(!gate_controller_busy(&b.controller));
+        CHECK(gate_controller_last_error(&b.controller) == GATE_ERR_WRONG_DIRECTION);
+        if (minitest_failures != failures_before) {
+            printf("  start %u: pulses %u, refusals %u, error %d, nice state %d\n", (unsigned)starts[i],
+                   (unsigned)b.pulse_count, (unsigned)b.relay_refusals, (int)gate_controller_last_error(&b.controller),
+                   (int)nice_sim_state(&b.nice));
+        }
+    }
+}
+
+/* The relay stays down until the wrongly closing gate reaches the closed limit: then there is nothing left
+ * to stop. The command ends with WRONG_DIRECTION once FLASH shows the gate closed, not before, and no
+ * pulse is sent. */
+static void test_stop_refused_until_the_gate_closes_ends_without_pulse(void)
+{
+    const uint32_t starts[] = {0u, UINT32_MAX - 23000u};
+    for (uint32_t i = 0; i < sizeof starts / sizeof starts[0]; i++) {
+        bench_t b;
+        bench_init(&b, 0, 0, starts[i]);
+        set_up_open_that_closes(&b);
+        uint32_t closed_at = 0;
+        bool closed_seen = false;
+        bool busy_when_closed = false;
+        for (uint32_t t = 0; t < 20000u; t += 10u) {
+            b.relay_down = wrong_stop_due(&b) || b.pulse_count >= 2u;
+            bench_run(&b, 10);
+            if (!closed_seen && nice_sim_state(&b.nice) == NICE_SIM_CLOSED) {
+                closed_seen = true;
+                closed_at = b.now;
+                busy_when_closed = gate_controller_busy(&b.controller);
+            }
+        }
+
+        const int failures_before = minitest_failures;
+        CHECK(closed_seen);
+        CHECK(busy_when_closed);  /* the stop was still due while the gate closed against OPEN */
+        CHECK(b.pulse_count == 2u);
+        CHECK(b.relay_refusals > 0u);
+        CHECK(!gate_controller_busy(&b.controller));
+        CHECK(gate_controller_last_error(&b.controller) == GATE_ERR_WRONG_DIRECTION);
+        CHECK(flash_decoder_state(&b.decoder) == GATE_STATE_CLOSED);
+        if (minitest_failures != failures_before) {
+            printf("  start %u: pulses %u, closed at +%u, busy then %d, error %d\n", (unsigned)starts[i],
+                   (unsigned)b.pulse_count, (unsigned)(closed_at - starts[i]), (int)busy_when_closed,
+                   (int)gate_controller_last_error(&b.controller));
+        }
+    }
+}
+
 int main(void)
 {
     RUN_TEST(test_open_from_every_pose);
@@ -611,5 +708,7 @@ int main(void)
     RUN_TEST(test_obstacle_at_any_closing_phase_is_reported);
     RUN_TEST(test_refused_stop_pulse_is_retried);
     RUN_TEST(test_flickering_motion_reading_ends_the_command);
+    RUN_TEST(test_stop_refused_past_the_due_limit_is_still_sent);
+    RUN_TEST(test_stop_refused_until_the_gate_closes_ends_without_pulse);
     return MINITEST_RESULT();
 }

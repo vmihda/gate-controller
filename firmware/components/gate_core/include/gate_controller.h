@@ -70,7 +70,7 @@ typedef struct gate_controller {
     bool seen_confirmed;      /* seen_state has lasted longer than GATE_STEADY_AFTER_MS */
 } gate_controller_t;
 
-/* `pulse` starts the relay pulses; it is called only from gate_controller_step. */
+/* `pulse` starts the relay pulses; it is called only from gate_controller_step. NULL refuses every pulse. */
 void gate_controller_init(gate_controller_t *c, uint32_t now_ms, gate_pulse_fn pulse, void *pulse_ctx);
 /* Starts a command; replaces an active one. The pulse gap from the previous pulse is still kept. */
 void gate_controller_command(gate_controller_t *c, gate_cmd_t cmd, uint32_t now_ms);
@@ -78,7 +78,10 @@ void gate_controller_command(gate_controller_t *c, gate_cmd_t cmd, uint32_t now_
  * When a pulse is due, the step starts it through `pulse` and returns true if the relay accepted it.
  * A refused pulse stays due: it uses no budget, the plan does not move on, and the next step asks again.
  * A due pulse that cannot be started within GATE_CONFIRM_TIMEOUT_MS of being planned (relay refusing,
- * gate never in the planned state, motion never confirmed) ends the command with an error.
+ * gate never in the planned state, motion never confirmed) ends the command with an error. The one
+ * exception is the stop for a wrong direction: it stays due while the gate may still be closing against
+ * OPEN, and the command ends only when it is sent (WRONG_DIRECTION), when the gate is seen stopped or
+ * closed (WRONG_DIRECTION, no pulse), or GATE_MAX_TRAVEL_MS after the plan (TRAVEL_TIMEOUT).
  * A pulse that stops a moving gate needs the motion confirmed: OPENING or CLOSING reported without a
  * break for longer than GATE_STEADY_AFTER_MS. The decoder holds one reading at most that long after its
  * last edge, so a confirmed motion went on after it was recognized. A single reading can come from a

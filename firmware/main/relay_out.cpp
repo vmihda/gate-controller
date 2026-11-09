@@ -178,10 +178,11 @@ bool relay_out_pulse(uint32_t ms)
     transmit_config.flags.eot_level = 0;  // low after the pulse
     transmit_config.flags.queue_nonblocking = 1;
 
-    // The controller stamps a pulse before this call, so a stall of the calling task in between would
-    // shorten the pause after the previous pulse. Spacing is held here on real starts instead: the check
-    // reads the clock right before the start and the record right after it, so the check is never later
-    // and the record never earlier than the real start.
+    // The controller spaces pulses by its step time, which can be earlier than the real start: a stall of
+    // the calling task between the step and this call would shorten the pause after the previous pulse.
+    // Spacing is held here on real starts instead: the check reads the clock right before the start and
+    // the record right after it, so the check is never later and the record never earlier than the real
+    // start. A refused pulse stays due in the controller and is asked for again.
     if (!pulse_spacing_allows(&s_spacing, clock_ms())) {
         s_pulse_active.store(false);
         // Debug level: the controller retries every step until the spacing allows it, so this can repeat.

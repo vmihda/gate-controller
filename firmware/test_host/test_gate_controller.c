@@ -872,19 +872,86 @@ static void test_due_pulse_wait_is_bounded(void)
         check_done(&r, GATE_ERR_NO_CONFIRM);
         CHECK(r.pulses == 0u);
     }
+}
+
+// Ruling R: the reserved stop for a wrong direction has no GATE_CONFIRM_TIMEOUT_MS limit. It stays due
+// while the gate closes against OPEN, whether the relay refuses or the reading breaks into UNKNOWN.
+static void rig_open_turning_wrong(rig_t *r)
+{
+    rig_init(r);
+    rig_run(r, GATE_STATE_CLOSED, LEAD_MS);
+    rig_command(r, GATE_CMD_OPEN);
+    rig_run(r, GATE_STATE_CLOSED, REACTION_MS);
+    rig_run(r, GATE_STATE_UNKNOWN, SETTLE_MS);
+}
+
+static void test_wrong_direction_stop_has_no_due_limit(void)
+{
+    // (a) The relay refuses past the 3 s limit, then accepts: the stop goes out.
     {
-        // The same for the reserved stop: the command still reports the wrong direction.
         rig_t r;
-        rig_init(&r);
-        rig_run(&r, GATE_STATE_CLOSED, LEAD_MS);
-        rig_command(&r, GATE_CMD_OPEN);
-        rig_run(&r, GATE_STATE_CLOSED, REACTION_MS);
-        rig_run(&r, GATE_STATE_UNKNOWN, SETTLE_MS);
+        rig_open_turning_wrong(&r);
         r.relay_refuses = true;
-        rig_run(&r, GATE_STATE_CLOSING, GATE_CONFIRM_TIMEOUT_MS + TICK_MS);
+        rig_run(&r, GATE_STATE_CLOSING, 2u * GATE_CONFIRM_TIMEOUT_MS);
+        CHECK(gate_controller_busy(&r.ctl));
+        CHECK(gate_controller_last_error(&r.ctl) == GATE_ERR_NONE);
+        CHECK(r.pulses == 1u);
+        r.relay_refuses = false;
+        rig_run(&r, GATE_STATE_CLOSING, TICK_MS);
+        CHECK(r.pulses == 2u);
         check_done(&r, GATE_ERR_WRONG_DIRECTION);
+    }
+    // A long UNKNOWN stretch does not drop it either; the stop goes out once closing is confirmed again.
+    {
+        rig_t r;
+        rig_open_turning_wrong(&r);
+        r.relay_refuses = true;
+        rig_run(&r, GATE_STATE_CLOSING, CONFIRM_RUN_MS);
+        rig_run(&r, GATE_STATE_UNKNOWN, 2u * GATE_UNKNOWN_WAIT_MS);
+        CHECK(gate_controller_busy(&r.ctl));
+        r.relay_refuses = false;
+        rig_run(&r, GATE_STATE_CLOSING, CONFIRM_RUN_MS);
+        CHECK(r.pulses == 2u);
+        check_done(&r, GATE_ERR_WRONG_DIRECTION);
+    }
+    // (b) The gate stops closing (here it reaches the closed limit) while the stop is refused: no pulse.
+    {
+        rig_t r;
+        rig_open_turning_wrong(&r);
+        r.relay_refuses = true;
+        rig_run(&r, GATE_STATE_CLOSING, 2u * GATE_CONFIRM_TIMEOUT_MS);
+        r.relay_refuses = false;
+        rig_run_lm(&r, GATE_STATE_CLOSED, GATE_MOTION_CLOSING, TICK_MS);
+        check_done(&r, GATE_ERR_WRONG_DIRECTION);
+        rig_run_lm(&r, GATE_STATE_CLOSED, GATE_MOTION_CLOSING, LONG_MS);
         CHECK(r.pulses == 1u);
     }
+    // (c) The relay never accepts: the command ends after GATE_MAX_TRAVEL_MS from the plan.
+    {
+        rig_t r;
+        rig_open_turning_wrong(&r);
+        r.relay_refuses = true;
+        rig_run(&r, GATE_STATE_CLOSING, GATE_MAX_TRAVEL_MS);
+        CHECK(gate_controller_busy(&r.ctl));
+        rig_run(&r, GATE_STATE_CLOSING, TICK_MS);
+        check_done(&r, GATE_ERR_TRAVEL_TIMEOUT);
+        CHECK(r.pulses == 1u);
+    }
+}
+
+// Without a pulse function every pulse is refused: the command ends with an error, no pulse, no crash.
+static void test_no_pulse_function_refuses_every_pulse(void)
+{
+    gate_controller_t c;
+    gate_controller_init(&c, g_t0, NULL, NULL);
+    gate_controller_command(&c, GATE_CMD_OPEN, g_t0);
+    unsigned pulses = 0;
+    for (uint32_t t = 0; t <= GATE_CONFIRM_TIMEOUT_MS + TICK_MS; t += TICK_MS) {
+        pulses += gate_controller_step(&c, GATE_STATE_CLOSED, GATE_MOTION_NONE, g_t0 + t) ? 1u : 0u;
+    }
+    CHECK(pulses == 0u);
+    CHECK(!gate_controller_busy(&c));
+    CHECK(gate_controller_last_error(&c) == GATE_ERR_NO_CONFIRM);
 }
 
 int main(void)
@@ -923,6 +990,8 @@ int main(void)
         RUN_TEST(test_refused_pulses_stay_due_and_use_no_budget);
         RUN_TEST(test_refused_wrong_direction_stop_keeps_the_command);
         RUN_TEST(test_due_pulse_wait_is_bounded);
+        RUN_TEST(test_wrong_direction_stop_has_no_due_limit);
+        RUN_TEST(test_no_pulse_function_refuses_every_pulse);
     }
     return MINITEST_RESULT();
 }
