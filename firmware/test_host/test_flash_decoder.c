@@ -181,6 +181,9 @@ static void check_period_result(uint32_t period_ms, gate_state_t expected)
     const signal_t s = sig_blink(&r, period_ms, 0u);
     rig_run(&r, &s, LONG_RUN_MS);
     CHECK(rig_state(&r) == expected);
+    if (expected == GATE_STATE_UNKNOWN) {
+        CHECK(!r.seen[GATE_STATE_NOT_CLOSED]);
+    }
 }
 
 static void test_period_at_tolerance_edges(void)
@@ -203,6 +206,7 @@ static void test_single_off_phase_is_not_closed(void)
     const signal_t s = sig_blink(&r, FLASH_SLOW_PERIOD_MS, 0u);
     rig_run(&r, &s, LONG_RUN_MS);
     CHECK(!r.seen[GATE_STATE_CLOSED]);
+    CHECK(!r.seen[GATE_STATE_NOT_CLOSED]);
 }
 
 static void check_chopped_high(uint32_t period_ms, uint32_t on_ms)
@@ -239,18 +243,53 @@ static void test_single_glitch_ignored(void)
     CHECK(!r.seen[GATE_STATE_CLOSED]);
 }
 
-static void test_last_motion_after_stop(void)
+static void check_stop_motion(uint32_t period_ms, uint32_t blink_ms, bool stop_lit, gate_state_t expected_state,
+                              gate_motion_t expected_motion)
 {
     rig_t r;
     rig_init(&r, g_t0);
-    signal_t s = sig_blink(&r, FLASH_FAST_PERIOD_MS, 0u);
-    rig_run(&r, &s, RECOGNITION_LIMIT_MS);
-    CHECK(rig_state(&r) == GATE_STATE_CLOSING);
-
-    s = sig_steady(&r, true);
+    signal_t s = sig_blink(&r, period_ms, 0u);
+    rig_run(&r, &s, blink_ms);
+    s = sig_steady(&r, stop_lit);
     rig_run(&r, &s, 2u * GATE_STEADY_AFTER_MS);
-    CHECK(rig_state(&r) == GATE_STATE_NOT_CLOSED);
-    CHECK(flash_decoder_last_motion(&r.decoder) == GATE_MOTION_CLOSING);
+    CHECK(rig_state(&r) == expected_state);
+    CHECK(flash_decoder_last_motion(&r.decoder) == expected_motion);
+}
+
+static void test_last_motion_after_stop(void)
+{
+    const uint32_t fast = FLASH_FAST_PERIOD_MS;
+    const uint32_t slow = FLASH_SLOW_PERIOD_MS;
+    const uint32_t partial_ms = 50u;
+    // Phase-aligned stop.
+    check_stop_motion(fast, 5u * fast, true, GATE_STATE_NOT_CLOSED, GATE_MOTION_CLOSING);
+    // Stop partial_ms into an off phase (truncated last period), steady on.
+    check_stop_motion(fast, 4u * fast + fast / 2u + partial_ms, true, GATE_STATE_NOT_CLOSED, GATE_MOTION_CLOSING);
+    check_stop_motion(slow, 3u * slow + slow / 2u + partial_ms, true, GATE_STATE_NOT_CLOSED, GATE_MOTION_OPENING);
+    // Stop partial_ms into an on phase (truncated on phase), steady off.
+    check_stop_motion(fast, 4u * fast + partial_ms, false, GATE_STATE_CLOSED, GATE_MOTION_CLOSING);
+    check_stop_motion(slow, 3u * slow + partial_ms, false, GATE_STATE_CLOSED, GATE_MOTION_OPENING);
+}
+
+static void test_decoder_needs_level_seed(void)
+{
+    flash_decoder_t d;
+    flash_decoder_init(&d, g_t0);
+    for (uint32_t t = 0; t <= 5000u; t += TICK_PERIOD_MS) {
+        flash_decoder_tick(&d, g_t0 + t);
+        CHECK(flash_decoder_state(&d) == GATE_STATE_UNKNOWN);
+    }
+
+    const bool levels[] = {false, true};
+    const gate_state_t expected[] = {GATE_STATE_CLOSED, GATE_STATE_NOT_CLOSED};
+    for (size_t i = 0; i < 2u; i++) {
+        flash_decoder_init(&d, g_t0);
+        flash_decoder_on_level(&d, levels[i], g_t0);
+        for (uint32_t t = 0; t <= GATE_STEADY_AFTER_MS + SETTLE_MARGIN_MS; t += TICK_PERIOD_MS) {
+            flash_decoder_tick(&d, g_t0 + t);
+        }
+        CHECK(flash_decoder_state(&d) == expected[i]);
+    }
 }
 
 static void test_change_reflected_within_2s(void)
@@ -286,6 +325,7 @@ int main(void)
         RUN_TEST(test_chopped_high_reads_steady);
         RUN_TEST(test_single_glitch_ignored);
         RUN_TEST(test_last_motion_after_stop);
+        RUN_TEST(test_decoder_needs_level_seed);
         RUN_TEST(test_change_reflected_within_2s);
     }
     return MINITEST_RESULT();

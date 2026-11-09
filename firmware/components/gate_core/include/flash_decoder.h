@@ -20,6 +20,7 @@ typedef enum { GATE_MOTION_NONE, GATE_MOTION_OPENING, GATE_MOTION_CLOSING } gate
 typedef struct flash_decoder {
     gate_state_t state;
     gate_motion_t last_motion;
+    gate_motion_t run_motion;  /* motion recognized during the current blinking run */
     bool level_known;
     bool level_lit;     /* filtered level */
     bool pending_low;   /* raw falling edge not yet confirmed as longer than the glitch limit */
@@ -30,6 +31,8 @@ typedef struct flash_decoder {
     uint32_t fall_raw_ms;
 } flash_decoder_t;
 
+/* After init the caller must seed the current pin level with one flash_decoder_on_level call;
+ * without it the state stays UNKNOWN. */
 void flash_decoder_init(flash_decoder_t *d, uint32_t now_ms);
 /* Feed every raw level change, including chopping. */
 void flash_decoder_on_level(flash_decoder_t *d, bool lit, uint32_t now_ms);

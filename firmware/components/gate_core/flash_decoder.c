@@ -26,11 +26,17 @@ static void commit_edge(flash_decoder_t *d, bool lit, uint32_t at_ms)
         d->have_edge[0] = false;
         d->have_edge[1] = false;
         d->state = GATE_STATE_UNKNOWN;
+        d->run_motion = GATE_MOTION_NONE;
         d->run_active = true;
     }
     d->level_lit = lit;
     if (d->have_edge[dir]) {
         d->state = classify_period((uint32_t)(at_ms - d->last_edge_ms[dir]));
+        if (d->state == GATE_STATE_OPENING) {
+            d->run_motion = GATE_MOTION_OPENING;
+        } else if (d->state == GATE_STATE_CLOSING) {
+            d->run_motion = GATE_MOTION_CLOSING;
+        }
     }
     d->have_edge[dir] = true;
     d->last_edge_ms[dir] = at_ms;
@@ -39,10 +45,9 @@ static void commit_edge(flash_decoder_t *d, bool lit, uint32_t at_ms)
 
 static void enter_steady(flash_decoder_t *d)
 {
-    if (d->state == GATE_STATE_OPENING) {
-        d->last_motion = GATE_MOTION_OPENING;
-    } else if (d->state == GATE_STATE_CLOSING) {
-        d->last_motion = GATE_MOTION_CLOSING;
+    /* The last period of a run may be truncated (UNKNOWN), so use the motion seen during the run. */
+    if (d->run_motion != GATE_MOTION_NONE) {
+        d->last_motion = d->run_motion;
     }
     d->state = d->level_lit ? GATE_STATE_NOT_CLOSED : GATE_STATE_CLOSED;
     d->run_active = false;
