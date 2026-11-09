@@ -7,6 +7,10 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 typedef enum {
     GATE_STATE_UNKNOWN,
     GATE_STATE_CLOSED,
@@ -41,5 +45,9 @@ void flash_decoder_tick(flash_decoder_t *d, uint32_t now_ms);
 gate_state_t flash_decoder_state(const flash_decoder_t *d);
 /* Last motion before the current stationary state. */
 gate_motion_t flash_decoder_last_motion(const flash_decoder_t *d);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif /* FLASH_DECODER_H */

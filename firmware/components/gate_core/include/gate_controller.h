@@ -10,6 +10,10 @@
 
 #include "flash_decoder.h"
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 typedef enum { GATE_CMD_OPEN, GATE_CMD_CLOSE } gate_cmd_t;
 
 typedef enum {
@@ -65,5 +69,9 @@ bool gate_controller_step(gate_controller_t *c, gate_state_t state, gate_motion_
 bool gate_controller_busy(const gate_controller_t *c);
 /* Result of the last finished command; cleared when a new command starts. */
 gate_error_t gate_controller_last_error(const gate_controller_t *c);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif /* GATE_CONTROLLER_H */
