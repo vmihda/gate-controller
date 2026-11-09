@@ -10,12 +10,15 @@
 #include <stdint.h>
 
 #define NICE_SIM_DEFAULT_TRAVEL_MS 15000u
-#define NICE_SIM_ALWAYS_OPEN_MS 3000u   /* contact held this long (or longer) means "always open" */
+/* Contact held 3000 ms or longer means "always open". Nice documents "longer than 3 s"; this oracle fires at
+ * the 3000 ms mark, the conservative side for checking the hardware limit. */
+#define NICE_SIM_ALWAYS_OPEN_MS 3000u
 #define NICE_SIM_REVERSE_MS 1000u       /* obstacle reversal: open for this long, then stop */
 
 typedef struct {
     uint32_t travel_ms;     /* full travel time, closed to open */
-    uint16_t chop_hz;       /* 0 = steady; else every "high" phase of FLASH is chopped at this rate */
+    uint16_t chop_hz;       /* 0 = steady; else every "high" phase of FLASH is chopped at this rate;
+                               the period is 1000 / chop_hz ms, rounded down to whole ms */
     uint8_t chop_duty_pct;  /* share of each chop period that is high */
 } nice_sim_config_t;
 
@@ -39,6 +42,7 @@ typedef struct nice_sim {
     bool always_open_done;       /* the 3 s mark of the current closure was already handled */
     bool always_open_seen;       /* sticky: "always open" was triggered at least once */
     uint32_t pp_closed_ms;
+    uint32_t chop_epoch_ms;      /* chop phase origin: the init time */
     uint32_t last_closure_ms;
 } nice_sim_t;
 

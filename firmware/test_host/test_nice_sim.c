@@ -11,11 +11,16 @@ typedef struct {
     uint32_t now;
 } fixture_t;
 
-static void fixture_init(fixture_t *f, uint16_t chop_hz, uint8_t chop_duty_pct)
+static void fixture_init_at(fixture_t *f, uint16_t chop_hz, uint8_t chop_duty_pct, uint32_t start_ms)
 {
     const nice_sim_config_t cfg = {.travel_ms = 15000u, .chop_hz = chop_hz, .chop_duty_pct = chop_duty_pct};
-    f->now = 1000u;
+    f->now = start_ms;
     nice_sim_init(&f->sim, &cfg, f->now);
+}
+
+static void fixture_init(fixture_t *f, uint16_t chop_hz, uint8_t chop_duty_pct)
+{
+    fixture_init_at(f, chop_hz, chop_duty_pct, 1000u);
 }
 
 static void run_ms(fixture_t *f, uint32_t duration_ms)
@@ -278,6 +283,108 @@ static void test_closure_length_measured(void)
     CHECK(nice_sim_last_pp_closure_ms(&f.sim) == 80u);  // still closed: the old value stays
 }
 
+typedef enum {
+    START_CLOSED,
+    START_OPENING,
+    START_FULLY_OPEN,
+    START_STOPPED_AFTER_OPENING,
+    START_CLOSING,
+    START_STOPPED_AFTER_CLOSING,
+    START_REVERSING,
+    START_COUNT
+} start_t;
+
+static void set_up_start(fixture_t *f, start_t start)
+{
+    if (start == START_CLOSED) {
+        return;
+    }
+    press(f, 200);  // opening
+    if (start == START_OPENING) {
+        run_ms(f, 5000);
+    } else if (start == START_STOPPED_AFTER_OPENING) {
+        run_ms(f, 5000);
+        press(f, 200);
+    } else if (start >= START_FULLY_OPEN) {
+        run_ms(f, 15000);
+        if (start >= START_CLOSING) {
+            press(f, 200);
+            run_ms(f, 5000);
+        }
+        if (start == START_STOPPED_AFTER_CLOSING) {
+            press(f, 200);
+        } else if (start == START_REVERSING) {
+            nice_sim_obstacle(&f->sim, f->now);
+        }
+    }
+}
+
+static void test_always_open_edge_at_3000ms_from_every_start(void)
+{
+    for (int s = 0; s < START_COUNT; s++) {
+        fixture_t base;
+        fixture_init(&base, 0, 0);
+        set_up_start(&base, (start_t)s);
+        CHECK(!nice_sim_always_open_seen(&base.sim));
+
+        fixture_t short_hold = base;  // 2999 ms is a normal step
+        nice_sim_set_pp(&short_hold.sim, true, short_hold.now);
+        run_ms(&short_hold, 2999);
+        nice_sim_set_pp(&short_hold.sim, false, short_hold.now);
+        CHECK(!nice_sim_always_open_seen(&short_hold.sim));
+        CHECK(nice_sim_last_pp_closure_ms(&short_hold.sim) == 2999u);
+
+        fixture_t long_hold = base;  // 3000 ms is "always open", seen by the ticks
+        nice_sim_set_pp(&long_hold.sim, true, long_hold.now);
+        run_ms(&long_hold, 3000);
+        CHECK(nice_sim_always_open_seen(&long_hold.sim));
+        CHECK(nice_sim_state(&long_hold.sim) == NICE_SIM_OPENING);
+
+        // A ticker slower than the hold must not miss it: the release is checked too.
+        fixture_t coarse = base;
+        nice_sim_set_pp(&coarse.sim, true, coarse.now);
+        coarse.now += 3000u;
+        nice_sim_set_pp(&coarse.sim, false, coarse.now);
+        CHECK(nice_sim_always_open_seen(&coarse.sim));
+        CHECK(nice_sim_state(&coarse.sim) == NICE_SIM_OPENING);
+    }
+}
+
+static void test_time_wraps_around(void)
+{
+    fixture_t f;
+    fixture_init_at(&f, 0, 0, UINT32_MAX - 20000u);
+    press(&f, 200);
+    run_ms(&f, 15000);
+    CHECK(nice_sim_position_permille(&f.sim) == 1000);
+    press(&f, 200);
+    CHECK(nice_sim_state(&f.sim) == NICE_SIM_CLOSING);
+    run_ms(&f, 15000);  // the 32-bit clock wraps in this window
+    CHECK(nice_sim_state(&f.sim) == NICE_SIM_CLOSED);
+    CHECK(nice_sim_position_permille(&f.sim) == 0);
+    press(&f, 3100);
+    CHECK(nice_sim_always_open_seen(&f.sim));
+}
+
+static void test_chop_phase_survives_clock_wrap(void)
+{
+    const uint32_t start_ms = UINT32_MAX - 15200u - 500u;
+    fixture_t f;
+    fixture_init_at(&f, 100, 30, start_ms);
+    press(&f, 200);
+    run_ms(&f, 15000);  // fully open: steady "high", chopped
+    CHECK(f.now > UINT32_MAX - 600u);
+    uint32_t mismatches = 0;
+    for (uint32_t i = 0; i < 1000u; i++) {
+        run_ms(&f, 1);
+        // The chop phase counts from the model's start, so the 32-bit wrap does not disturb it.
+        const bool expected = ((f.now - start_ms) % 10u) * 100u < 10u * 30u;
+        mismatches += (flash_at(&f) != expected) ? 1u : 0u;
+    }
+    CHECK(f.now < 1000u);  // the window crossed the wrap
+    CHECK(mismatches == 0u);
+}
+
 int main(void)
 {
     RUN_TEST(test_step_sequence_open_stop_close_stop);
@@ -290,5 +397,8 @@ int main(void)
     RUN_TEST(test_obstacle_is_ignored_outside_closing);
     RUN_TEST(test_chopped_flash);
     RUN_TEST(test_closure_length_measured);
+    RUN_TEST(test_always_open_edge_at_3000ms_from_every_start);
+    RUN_TEST(test_time_wraps_around);
+    RUN_TEST(test_chop_phase_survives_clock_wrap);
     return MINITEST_RESULT();
 }

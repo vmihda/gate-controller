@@ -13,12 +13,15 @@
 #define MAX_PULSES_LOGGED 16u
 #define SETTLE_MS 2000u
 #define COMMAND_LIMIT_MS 90000u
+#define START_MS 5000u
+#define NEAR_WRAP_START_MS (UINT32_MAX - 20000u)
 
 typedef struct {
     nice_sim_t nice;
     flash_decoder_t decoder;
     gate_controller_t controller;
     uint32_t now;
+    uint32_t steps;  // 1 ms steps done: the 10 ms cadence must not depend on the wrapping clock
     bool flash_level;
     bool relay_closed;
     uint32_t relay_end_ms;
@@ -27,10 +30,10 @@ typedef struct {
     uint32_t min_pulse_spacing_ms;  // smallest distance between two pulse starts, UINT32_MAX if fewer than two
 } bench_t;
 
-static void bench_init(bench_t *b, uint16_t chop_hz, uint8_t chop_duty_pct)
+static void bench_init(bench_t *b, uint16_t chop_hz, uint8_t chop_duty_pct, uint32_t start_ms)
 {
     const nice_sim_config_t cfg = {.travel_ms = 15000u, .chop_hz = chop_hz, .chop_duty_pct = chop_duty_pct};
-    *b = (bench_t){.now = 5000u, .min_pulse_spacing_ms = UINT32_MAX};
+    *b = (bench_t){.now = start_ms, .min_pulse_spacing_ms = UINT32_MAX};
     nice_sim_init(&b->nice, &cfg, b->now);
     flash_decoder_init(&b->decoder, b->now);
     b->flash_level = nice_sim_flash(&b->nice, b->now);
@@ -58,6 +61,7 @@ static void start_pulse(bench_t *b)
 static void bench_step_1ms(bench_t *b)
 {
     b->now++;
+    b->steps++;
     if (b->relay_closed && (int32_t)(b->now - b->relay_end_ms) >= 0) {
         b->relay_closed = false;
         nice_sim_set_pp(&b->nice, false, b->now);
@@ -68,7 +72,7 @@ static void bench_step_1ms(bench_t *b)
         b->flash_level = level;
         flash_decoder_on_level(&b->decoder, level, b->now);
     }
-    if (b->now % 10u == 0u) {
+    if (b->steps % 10u == 0u) {
         flash_decoder_tick(&b->decoder, b->now);
         if (gate_controller_step(&b->controller, flash_decoder_state(&b->decoder),
                                  flash_decoder_last_motion(&b->decoder), b->now)) {
@@ -165,11 +169,11 @@ static void check_final(const bench_t *b, gate_cmd_t cmd, bool left_alone, int32
     check_common_invariants(b);
 }
 
-static void run_every_pose(gate_cmd_t cmd, uint16_t chop_hz, uint8_t chop_duty_pct)
+static void run_every_pose(gate_cmd_t cmd, uint16_t chop_hz, uint8_t chop_duty_pct, uint32_t start_ms)
 {
     for (uint32_t i = 0; i < sizeof POSES / sizeof POSES[0]; i++) {
         bench_t b;
-        bench_init(&b, chop_hz, chop_duty_pct);
+        bench_init(&b, chop_hz, chop_duty_pct, start_ms);
         set_up_pose(&b, &POSES[i]);
         const int32_t position_before = nice_sim_position_permille(&b.nice);
         run_command(&b, cmd);
@@ -184,21 +188,33 @@ static void run_every_pose(gate_cmd_t cmd, uint16_t chop_hz, uint8_t chop_duty_p
     }
 }
 
-static void test_open_from_every_pose(void) { run_every_pose(GATE_CMD_OPEN, 0, 0); }
+static void test_open_from_every_pose(void) { run_every_pose(GATE_CMD_OPEN, 0, 0, START_MS); }
 
-static void test_close_from_every_pose(void) { run_every_pose(GATE_CMD_CLOSE, 0, 0); }
+static void test_close_from_every_pose(void) { run_every_pose(GATE_CMD_CLOSE, 0, 0, START_MS); }
 
+// Chopping inside the supported envelope: 100 Hz / 30 % and the corner 50 Hz / 50 %.
 static void test_chopped_flash_open_and_close(void)
 {
-    run_every_pose(GATE_CMD_OPEN, 100, 30);
-    run_every_pose(GATE_CMD_CLOSE, 100, 30);
-    run_every_pose(GATE_CMD_CLOSE, 50, 30);
+    run_every_pose(GATE_CMD_OPEN, 100, 30, START_MS);
+    run_every_pose(GATE_CMD_CLOSE, 100, 30, START_MS);
+    run_every_pose(GATE_CMD_OPEN, 50, 50, START_MS);
+    run_every_pose(GATE_CMD_CLOSE, 50, 50, START_MS);
+}
+
+// Margin check outside the supported envelope (spec: chopping from 50 Hz): documents the headroom only.
+static void test_chopped_flash_margin_50hz_30pct(void) { run_every_pose(GATE_CMD_CLOSE, 50, 30, START_MS); }
+
+// The setups and commands run across the 32-bit wrap of the millisecond clock.
+static void test_clock_wrap_open_and_close(void)
+{
+    run_every_pose(GATE_CMD_OPEN, 100, 30, NEAR_WRAP_START_MS);
+    run_every_pose(GATE_CMD_CLOSE, 100, 30, NEAR_WRAP_START_MS);
 }
 
 static void test_obstacle_during_close_is_not_retried(void)
 {
     bench_t b;
-    bench_init(&b, 0, 0);
+    bench_init(&b, 0, 0, START_MS);
     bench_run(&b, SETTLE_MS);
     wall_press(&b, 200);
     bench_run(&b, 16000);  // fully open
@@ -226,7 +242,7 @@ static void test_obstacle_during_close_is_not_retried(void)
 static void test_wall_button_is_followed_by_the_decoder(void)
 {
     bench_t b;
-    bench_init(&b, 0, 0);
+    bench_init(&b, 0, 0, START_MS);
     bench_run(&b, SETTLE_MS);
     wall_press(&b, 200);
     bench_run(&b, 2000);
@@ -248,7 +264,7 @@ static void test_wall_button_is_followed_by_the_decoder(void)
 static void test_wall_button_stops_a_close_in_progress(void)
 {
     bench_t b;
-    bench_init(&b, 0, 0);
+    bench_init(&b, 0, 0, START_MS);
     bench_run(&b, SETTLE_MS);
     wall_press(&b, 200);
     bench_run(&b, 16000);
@@ -271,6 +287,8 @@ int main(void)
     RUN_TEST(test_open_from_every_pose);
     RUN_TEST(test_close_from_every_pose);
     RUN_TEST(test_chopped_flash_open_and_close);
+    RUN_TEST(test_chopped_flash_margin_50hz_30pct);
+    RUN_TEST(test_clock_wrap_open_and_close);
     RUN_TEST(test_obstacle_during_close_is_not_retried);
     RUN_TEST(test_wall_button_is_followed_by_the_decoder);
     RUN_TEST(test_wall_button_stops_a_close_in_progress);
