@@ -200,11 +200,13 @@ gate_error_t gate_controller_last_error(const gate_controller_t *c);   /* cleare
 |---|---|---|
 | OPEN | CLOSED | импульс → OPENING → NOT_CLOSED = готово |
 | OPEN | CLOSING | импульс → NOT_CLOSED (стоп) → импульс → OPENING → NOT_CLOSED |
-| OPEN | NOT_CLOSED, OPENING | без импульсов, готово |
+| OPEN | NOT_CLOSED | без импульсов, готово |
+| OPEN | OPENING | без импульсов, ждать NOT_CLOSED (фаза хода: препятствие, остановка и таймаут дают ошибку) |
 | CLOSE | NOT_CLOSED, last_motion ≠ CLOSING | импульс → CLOSING → CLOSED |
 | CLOSE | NOT_CLOSED, last_motion = CLOSING | импульс → OPENING (ожидаемо) → импульс → NOT_CLOSED → импульс → CLOSING → CLOSED |
 | CLOSE | OPENING | импульс → NOT_CLOSED → импульс → CLOSING → CLOSED |
-| CLOSE | CLOSED, CLOSING | без импульсов, готово |
+| CLOSE | CLOSED | без импульсов, готово |
+| CLOSE | CLOSING | без импульсов, ждать CLOSED (фаза хода: препятствие даёт `GATE_ERR_OBSTACLE`; исправлено по итоговому ревью 2026-11-09) |
 | любая | UNKNOWN | ждать распознавания не дольше `GATE_UNKNOWN_WAIT_MS`, иначе `GATE_ERR_UNKNOWN_STATE` |
 
 - OPEN: если после импульса пошло CLOSING, один импульс на остановку (бюджет всегда оставлен), затем `GATE_ERR_WRONG_DIRECTION`.
