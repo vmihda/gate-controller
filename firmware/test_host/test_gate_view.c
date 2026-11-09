@@ -74,6 +74,17 @@ static void test_unknown_inside_a_blinking_run_keeps_the_motion(void) {
     CHECK(v.motion == GATE_MOTION_OPENING);
 }
 
+// Every published status is folded in, in order: a CLOSED that UNKNOWN follows before Home is written still
+// moves an open view to closed (matter_app folds at publish time for this reason).
+static void test_a_state_followed_by_unknown_still_counts(void) {
+    gate_view_t v = settled(GATE_STATE_NOT_CLOSED);
+    gate_view_update(&v, GATE_STATE_CLOSING, false, GATE_ERR_NONE);
+    gate_view_update(&v, GATE_STATE_CLOSED, false, GATE_ERR_NONE);
+    gate_view_update(&v, GATE_STATE_UNKNOWN, false, GATE_ERR_NONE);
+    CHECK(v.position == GATE_POSITION_CLOSED);
+    CHECK(v.motion == GATE_MOTION_NONE);
+}
+
 static void test_busy_and_error_follow_the_gate_task(void) {
     gate_view_t v = settled(GATE_STATE_CLOSED);
     gate_view_update(&v, GATE_STATE_CLOSED, true, GATE_ERR_NONE);
@@ -145,6 +156,7 @@ int main(void) {
     RUN_TEST(test_reaching_a_stationary_state_ends_the_motion);
     RUN_TEST(test_unknown_keeps_the_last_stationary_state);
     RUN_TEST(test_unknown_inside_a_blinking_run_keeps_the_motion);
+    RUN_TEST(test_a_state_followed_by_unknown_still_counts);
     RUN_TEST(test_busy_and_error_follow_the_gate_task);
     RUN_TEST(test_active_while_moving_or_running_a_command);
     RUN_TEST(test_target_is_the_position_when_idle);

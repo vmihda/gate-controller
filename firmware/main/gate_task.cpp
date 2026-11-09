@@ -160,11 +160,13 @@ esp_err_t gate_task_start(gate_state_listener on_change)
                : ESP_ERR_NO_MEM;
 }
 
-void gate_task_command(gate_cmd_t cmd)
+bool gate_task_command(gate_cmd_t cmd)
 {
     if (s_commands == nullptr || xQueueSend(s_commands, &cmd, 0) != pdTRUE) {
         ESP_LOGW(TAG, "gate task not running or busy, command dropped");
+        return false;
     }
+    return true;
 }
 
 gate_status_t gate_task_status()

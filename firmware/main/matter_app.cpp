@@ -2,6 +2,7 @@
 
 #include <atomic>
 #include <cstdint>
+#include <optional>
 
 #include <app/server/Server.h>
 #include <esp_log.h>
@@ -13,7 +14,6 @@
 #include <platform/CHIPDeviceLayer.h>
 #include <sdkconfig.h>
 
-#include "gate_task.h"
 #include "gate_view.h"
 #include "setup_code.h"
 #include "status_led.h"
@@ -48,9 +48,11 @@ const char *const TAG = "matter_app";
 matter_command_handler s_on_command = nullptr;
 uint16_t s_endpoint = 0;
 
-// Newest status from the gate task, handed to the Matter task.
-portMUX_TYPE s_pending_lock = portMUX_INITIALIZER_UNLOCKED;
-gate_status_t s_pending = {GATE_STATE_UNKNOWN, false, GATE_ERR_NONE};
+// Every status from the gate task is folded into s_view at once, on the gate task (gate_view_update is
+// pure and short), so a status that a later one supersedes before the Matter task runs still counts: CLOSED
+// then UNKNOWN must leave the view closed. The Matter task shows a copy.
+portMUX_TYPE s_view_lock = portMUX_INITIALIZER_UNLOCKED;
+gate_view_t s_view{};
 std::atomic<bool> s_started{false};
 std::atomic<bool> s_apply_scheduled{false};
 esp_timer_handle_t s_retry_timer = nullptr;  // retries a ScheduleWork that failed, so the newest status is not lost
@@ -62,16 +64,16 @@ constexpr uint64_t schedule_retry_us = 200'000;
 constexpr TickType_t factory_reset_timeout = pdMS_TO_TICKS(10'000);
 
 // Matter task only.
-gate_view_t s_view{};                     // folded from every applied status
 gate_error_t s_shown_error = GATE_ERR_NONE;  // the error the endpoint shows: tells a new error from a shown one
 
 // Each kind's show() writes the whole view to the endpoint, every time, and returns whether the error step
 // was done; only then does s_shown_error advance, so a failed error write is retried at the next apply.
 
-void command_from_home(gate_cmd_t cmd)
+// False when the gate task dropped the command (it logs that); each kind then reports a failure to Home.
+bool command_from_home(gate_cmd_t cmd)
 {
     ESP_LOGI(TAG, "command from Home: %s", cmd == GATE_CMD_OPEN ? "open" : "close");
-    s_on_command(cmd);
+    return s_on_command(cmd);
 }
 
 // ============================================================================================================
@@ -105,13 +107,12 @@ public:
         if (!position.HasValue()) {
             return Status::InvalidCommand;
         }
+        // A dropped command is answered BUSY; the cluster then leaves MainState and the target unchanged.
         switch (position.Value()) {
         case ClosureControl::TargetPositionEnum::kMoveToFullyOpen:
-            command_from_home(GATE_CMD_OPEN);
-            return Status::Success;
+            return command_from_home(GATE_CMD_OPEN) ? Status::Success : Status::Busy;
         case ClosureControl::TargetPositionEnum::kMoveToFullyClosed:
-            command_from_home(GATE_CMD_CLOSE);
-            return Status::Success;
+            return command_from_home(GATE_CMD_CLOSE) ? Status::Success : Status::Busy;
         default:
             return Status::ConstraintError;
         }
@@ -168,13 +169,19 @@ bool show(const gate_view_t &view, gate_error_t shown_error)
         return false;
     }
 
-    // UNKNOWN only before the first recognized state: null, and the cluster refuses MoveTo until then.
+    // Null until the first recognized state, and the cluster refuses MoveTo while it is null. A recognized
+    // motion before any stationary state (a restart during motion) gives a state with a null position and a
+    // null SecureState, so Home can send commands again.
     Nullable<ClosureControl::GenericOverallCurrentState> current;
     if (view.position != GATE_POSITION_UNKNOWN) {
         // SecureState: closed. Without MotionLatching, the cluster accepts true only for kFullyClosed.
         current.SetNonNull(ClosureControl::GenericOverallCurrentState(
             chip::MakeOptional(chip::app::DataModel::MakeNullable(closure_position(view.position))), chip::NullOptional,
             chip::NullOptional, chip::app::DataModel::MakeNullable(view.position == GATE_POSITION_CLOSED)));
+    } else if (view.motion != GATE_MOTION_NONE) {
+        current.SetNonNull(ClosureControl::GenericOverallCurrentState(
+            chip::MakeOptional(Nullable<ClosureControl::CurrentPositionEnum>()), chip::NullOptional, chip::NullOptional,
+            chip::app::DataModel::NullNullable));
     }
     closure_ok("OverallCurrentState", cluster->SetOverallCurrentState(current));
 
@@ -225,8 +232,16 @@ public:
             target.IsNull()) {
             return CHIP_ERROR_INCORRECT_STATE;
         }
-        command_from_home(target.Value() >= WC_PERCENT100THS_MAX_CLOSED ? GATE_CMD_CLOSE : GATE_CMD_OPEN);
-        return CHIP_NO_ERROR;
+        if (command_from_home(target.Value() >= WC_PERCENT100THS_MAX_CLOSED ? GATE_CMD_CLOSE : GATE_CMD_OPEN)) {
+            return CHIP_NO_ERROR;
+        }
+        // Dropped. The SDK answers SUCCESS whatever this returns (it only logs the error), so the target it
+        // wrote is put back to the current position: the SDK then reports the covering stopped.
+        WindowCovering::NPercent100ths current;
+        if (WindowCovering::Attributes::CurrentPositionLiftPercent100ths::Get(mEndpoint, current) == Status::Success) {
+            WindowCovering::Attributes::TargetPositionLiftPercent100ths::Set(mEndpoint, current);
+        }
+        return CHIP_ERROR_BUSY;
     }
 
     // The gate has no stop command: StopMotion is ignored. The SDK always answers it SUCCESS; IN_PROGRESS
@@ -282,6 +297,24 @@ chip::BitMask<WindowCovering::SafetyStatus> safety_status(gate_error_t error)
     return status;
 }
 
+// Lift (and so global) OperationalStatus: the motion's direction, else stopped. Nothing while a command waits
+// for the gate to move: the SDK's value from the command's target stays.
+std::optional<WindowCovering::OperationalState> lift_state(const gate_view_t &view)
+{
+    switch (view.motion) {
+    case GATE_MOTION_OPENING:
+        return WindowCovering::OperationalState::MovingUpOrOpen;
+    case GATE_MOTION_CLOSING:
+        return WindowCovering::OperationalState::MovingDownOrClose;
+    case GATE_MOTION_NONE:
+        break;
+    }
+    if (view.busy) {
+        return std::nullopt;
+    }
+    return WindowCovering::OperationalState::Stall;
+}
+
 // Logs a failed attribute write; true when it succeeded.
 bool window_covering_ok(const char *what, Status status)
 {
@@ -306,6 +339,13 @@ bool show(const gate_view_t &view, gate_error_t)
     window_covering_ok("CurrentPositionLiftPercent100ths",
                        WindowCovering::Attributes::CurrentPositionLiftPercent100ths::Set(
                            s_endpoint, lift_percent100ths(view.position)));
+    // OperationalStatus last, from the recognised motion: the SDK's own value from target against current says
+    // "stopped" when they are equal or null, as after a stop halfway (position open, then OPENING towards
+    // open) or a restart during motion (position null). Writing OperationalStatus recomputes nothing
+    // (PostAttributeChange has no case for it).
+    if (const std::optional<WindowCovering::OperationalState> state = lift_state(view)) {
+        WindowCovering::OperationalStateSet(s_endpoint, WindowCovering::OperationalStatus::kLift, *state);
+    }
     // The attribute accessor, not WindowCovering::SafetyStatusSet: the SDK header declares that one with a
     // const reference but defines it with a non-const one, so the declared function does not link.
     return window_covering_ok("SafetyStatus",
@@ -359,13 +399,12 @@ bool show(const gate_view_t &view, gate_error_t shown_error)
 void apply_pending(intptr_t)
 {
     s_apply_scheduled.store(false);
-    taskENTER_CRITICAL(&s_pending_lock);
-    const gate_status_t status = s_pending;
-    taskEXIT_CRITICAL(&s_pending_lock);
+    taskENTER_CRITICAL(&s_view_lock);
+    const gate_view_t view = s_view;
+    taskEXIT_CRITICAL(&s_view_lock);
 
-    gate_view_update(&s_view, status.state, status.busy, status.error);
-    if (show(s_view, s_shown_error)) {
-        s_shown_error = s_view.error;
+    if (show(view, s_shown_error)) {
+        s_shown_error = view.error;
     }
 }
 
@@ -438,17 +477,24 @@ void emberAfDoorLockClusterInitCallback(chip::EndpointId endpoint)
 // server refuses commands that carry one before calling these. Lock is "close", Unlock is "open".
 bool emberAfPluginDoorLockOnDoorLockCommand(chip::EndpointId, const Nullable<chip::FabricIndex> &,
                                             const Nullable<chip::NodeId> &, const chip::Optional<chip::ByteSpan> &,
-                                            OperationErrorEnum &)
+                                            OperationErrorEnum &err)
 {
-    command_from_home(GATE_CMD_CLOSE);
+    // A dropped command fails: the server answers FAILURE and sends LockOperationError with this reason.
+    if (!command_from_home(GATE_CMD_CLOSE)) {
+        err = OperationErrorEnum::kUnspecified;
+        return false;
+    }
     return true;
 }
 
 bool emberAfPluginDoorLockOnDoorUnlockCommand(chip::EndpointId, const Nullable<chip::FabricIndex> &,
                                               const Nullable<chip::NodeId> &, const chip::Optional<chip::ByteSpan> &,
-                                              OperationErrorEnum &)
+                                              OperationErrorEnum &err)
 {
-    command_from_home(GATE_CMD_OPEN);
+    if (!command_from_home(GATE_CMD_OPEN)) {
+        err = OperationErrorEnum::kUnspecified;
+        return false;
+    }
     return true;
 }
 #endif
@@ -496,9 +542,9 @@ esp_err_t matter_app_start(matter_command_handler on_command)
 
 void matter_app_publish(gate_state_t state, bool busy, gate_error_t error)
 {
-    taskENTER_CRITICAL(&s_pending_lock);
-    s_pending = {state, busy, error};
-    taskEXIT_CRITICAL(&s_pending_lock);
+    taskENTER_CRITICAL(&s_view_lock);
+    gate_view_update(&s_view, state, busy, error);
+    taskEXIT_CRITICAL(&s_view_lock);
     if (s_started.load()) {
         schedule_apply();
     }

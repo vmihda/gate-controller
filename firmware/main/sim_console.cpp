@@ -50,16 +50,15 @@ const char *error_name(gate_error_t error)
     return "?";
 }
 
+// A dropped command returns non-zero, which the console reports.
 int command_open(int, char **)
 {
-    gate_task_command(GATE_CMD_OPEN);
-    return 0;
+    return gate_task_command(GATE_CMD_OPEN) ? 0 : 1;
 }
 
 int command_close(int, char **)
 {
-    gate_task_command(GATE_CMD_CLOSE);
-    return 0;
+    return gate_task_command(GATE_CMD_CLOSE) ? 0 : 1;
 }
 
 int command_status(int, char **)

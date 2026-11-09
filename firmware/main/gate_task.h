@@ -15,8 +15,9 @@ using gate_state_listener = void (*)(gate_state_t state, bool busy, gate_error_t
 // change and after every command taken (gate_status_publish_due).
 [[nodiscard]] esp_err_t gate_task_start(gate_state_listener on_change);
 
-// Thread-safe, from Matter or the console. A new command replaces the active one.
-void gate_task_command(gate_cmd_t cmd);
+// Thread-safe, from Matter or the console. A new command replaces the active one. False when the command was
+// dropped (the gate task is not running or its queue is full); the drop is logged.
+[[nodiscard]] bool gate_task_command(gate_cmd_t cmd);
 
 // Thread-safe snapshot of what the listener was last given.
 [[nodiscard]] gate_status_t gate_task_status();

@@ -6,8 +6,9 @@
 
 #include "gate_controller.h"
 
-// Called on the Matter task for every open or close command from Home.
-using matter_command_handler = void (*)(gate_cmd_t cmd);
+// Called on the Matter task for every open or close command from Home. False when the command was not
+// taken (for gate_task_command: dropped); Home is then told the command failed.
+using matter_command_handler = bool (*)(gate_cmd_t cmd);
 
 // After nvs_flash_init(). Starts the Matter stack; the setup code is printed once the server is ready.
 [[nodiscard]] esp_err_t matter_app_start(matter_command_handler on_command);
