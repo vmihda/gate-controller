@@ -4,6 +4,7 @@
 
 #include <esp_check.h>
 #include <esp_console.h>
+#include <esp_system.h>
 
 #include "gate_task.h"
 
@@ -75,6 +76,13 @@ int command_hang(int, char **)
     return 0;
 }
 
+// A software reset for the Wokwi bench: the board has no reset pin there, and the spec checks a reset during motion.
+int command_restart(int, char **)
+{
+    std::printf("restart: software reset now\n");
+    esp_restart();
+}
+
 struct command_entry {
     const char *name;
     const char *help;
@@ -86,6 +94,7 @@ constexpr command_entry commands[] = {
     {"close", "Close the gate", command_close},
     {"status", "Print the gate state, busy flag and last command error", command_status},
     {"hang", "Debug: hang the gate task with the relay on; expect a watchdog reset", command_hang},
+    {"restart", "Debug: software reset of the device", command_restart},
 };
 
 }  // namespace

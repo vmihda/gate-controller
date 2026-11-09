@@ -8,7 +8,9 @@
 #include <esp_err.h>
 
 // Call first in app_main: D1 becomes an output at low level, then the RMT channel takes it over.
-// On an error D1 stays a low output.
+// Blocks for 1 s before the handover (a pulse left over from before a software restart must be
+// over first, see relay_out.cpp), so no pulse can be requested earlier. On an error D1 stays a low
+// output.
 [[nodiscard]] esp_err_t relay_out_init();
 
 // Call from the task that drives the relay: subscribes it to the task watchdog and arms the RTC

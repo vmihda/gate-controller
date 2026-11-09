@@ -7,12 +7,17 @@
 #include <driver/rmt_tx.h>
 #include <esp_check.h>
 #include <esp_log.h>
+#include <esp_private/periph_ctrl.h>
 #include <esp_task_wdt.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/task.h>
+#include <hal/rmt_ll.h>
 #include <hal/wdt_hal.h>
 #include <soc/rtc.h>
 #include <soc/soc_caps.h>
 
 #include "board_config.h"
+#include "clock_ms.h"
 #include "gate_config.h"
 
 namespace {
@@ -66,6 +71,38 @@ esp_err_t drive_relay_pin_low()
     return gpio_config(&config);
 }
 
+// A software restart (esp_restart, a panic, the task or interrupt watchdog) does not reset the RMT:
+// esp_system_reset_modules_on_exit() leaves it out on ESP32-S3 and ESP32-C6. A pulse that was
+// running goes on through the reboot, and once rmt_new_tx_channel() connects D1 to the RMT again,
+// the rest of it would close the contact a second time: Nice would take that as another step.
+// Two guards, both while D1 is a plain GPIO output driven low:
+// - the RMT peripheral is reset (Wokwi does not model this reset and resumes the old pulse);
+// - D1 is handed to the RMT only rmt_handover_delay_ms after that. A leftover pulse started before
+//   this boot and ends at most max_pulse_ms (819 ms) after its start, 500 ms in practice, so by then
+//   it can only have driven an RMT output that was not routed to D1. The delay counts from here, not
+//   from the boot, so it does not depend on the restart resetting the systimer behind esp_timer
+//   (ESP-IDF resets it, Wokwi does not).
+static_assert(RMT_LL_GET(INST_NUM) == 1, "one RMT group, id 0");
+constexpr int rmt_group = 0;
+constexpr uint64_t rmt_handover_delay_ms = 1000;
+static_assert(rmt_handover_delay_ms > max_pulse_ms, "a leftover pulse must be over before the handover");
+
+void stop_leftover_rmt_pulse()
+{
+    PERIPH_RCC_ATOMIC() {
+        rmt_ll_enable_bus_clock(rmt_group, true);
+        rmt_ll_reset_register(rmt_group);
+    }
+}
+
+void wait_for_rmt_handover()
+{
+    const uint64_t since_ms = uptime_ms();
+    while (uptime_ms() - since_ms < rmt_handover_delay_ms) {
+        vTaskDelay(1);
+    }
+}
+
 esp_err_t start_rmt_channel()
 {
     rmt_tx_channel_config_t channel_config = {};
@@ -90,6 +127,8 @@ esp_err_t start_rmt_channel()
 esp_err_t relay_out_init()
 {
     ESP_RETURN_ON_ERROR(drive_relay_pin_low(), TAG, "D1 output");
+    stop_leftover_rmt_pulse();
+    wait_for_rmt_handover();  // only then may D1 go to the RMT
     return start_rmt_channel();
 }
 
