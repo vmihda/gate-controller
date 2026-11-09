@@ -28,8 +28,14 @@ const char *emu_state_name(nice_sim_state_t state)
 
 static int apply_config(const nice_sim_config_t *cfg)
 {
-    if (!emu_model_reconfigure(cfg)) {
+    switch (emu_model_reconfigure(cfg)) {
+    case EMU_RECONFIG_OK:
+        break;
+    case EMU_RECONFIG_NOT_CLOSED:
         printf("refused: the model must be CLOSED to change the configuration\n");
+        return 1;
+    case EMU_RECONFIG_CONTACT_HELD:
+        printf("refused: the PP contact is closed; release it first (a re-init would lose the closure)\n");
         return 1;
     }
     if (cfg->chop_hz == 0) {
@@ -79,10 +85,11 @@ static int cmd_status(int argc, char **argv)
     emu_status_t status;
     emu_model_status(&status);
     printf("state=%s position=%d/1000 travel_ms=%" PRIu32 " chop_hz=%u chop_duty=%u last_pp_closure_ms=%" PRIu32
-           " always_open=%s pp_glitches=%" PRIu32 " dropped_prints=%" PRIu32 "\n",
+           " always_open=%s pp_closures=%" PRIu32 " pp_edges=%" PRIu32 " pp_glitches=%" PRIu32
+           " dropped_prints=%" PRIu32 "\n",
            emu_state_name(status.state), (int)status.position_permille, status.cfg.travel_ms,
            (unsigned)status.cfg.chop_hz, (unsigned)status.cfg.chop_duty_pct, status.last_closure_ms,
-           status.always_open_seen ? "yes" : "no", status.glitch_count, status.dropped_prints);
+           status.always_open_seen ? "yes" : "no", status.closures, status.pp_edges, status.glitch_count, status.dropped_prints);
     return 0;
 }
 

@@ -420,14 +420,16 @@ void schedule_apply()
         return;
     }
     if (chip::DeviceLayer::PlatformMgr().ScheduleWork(apply_pending) != CHIP_NO_ERROR) {
+        // No log here: this can run on the gate task, and console output must never delay its loop. The retry timer
+        // callback logs instead.
         s_apply_scheduled.store(false);
-        ESP_LOGE(TAG, "gate status not scheduled, retrying");
         (void)esp_timer_start_once(s_retry_timer, schedule_retry_us);  // already running: that retry covers it
     }
 }
 
 void retry_schedule(void *)
 {
+    ESP_LOGW(TAG, "gate status was not scheduled, retrying");  // esp_timer task, not the gate task
     schedule_apply();
 }
 

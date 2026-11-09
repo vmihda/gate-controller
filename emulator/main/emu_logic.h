@@ -39,6 +39,22 @@ bool emu_parse_chop(const char *hz, const char *duty, uint16_t *chop_hz, uint8_t
 /* Chop period and on-time in whole milliseconds as nice_sim produces them (period rounds down, on-time rounds up). */
 void emu_chop_effective(uint16_t chop_hz, uint8_t duty_pct, uint32_t *period_ms, uint32_t *on_ms);
 
+/* Whether chop/travel may re-initialise the model. Re-init forgets the contact state, so it is refused while PP is
+ * held (raw or debounced), even if the model is CLOSED (the gate can close while the contact is still held). */
+typedef enum { EMU_RECONFIG_OK, EMU_RECONFIG_NOT_CLOSED, EMU_RECONFIG_CONTACT_HELD } emu_reconfig_t;
+emu_reconfig_t emu_reconfigure_check(bool model_closed, bool raw_contact_closed, bool debounced_contact_closed);
+
+/* Measurement history of the bench. It lives outside the model, so a re-init never resets it. */
+typedef struct {
+    uint32_t closures;  /* debounced PP closures, from the relay and from the wall button alike */
+    uint32_t last_closure_ms;
+    bool always_open_seen;
+} emu_history_t;
+
+void emu_history_init(emu_history_t *h);
+void emu_history_record_closure(emu_history_t *h, uint32_t length_ms);
+void emu_history_note_always_open(emu_history_t *h, bool model_flag);
+
 /* Motor step target for a gate position in permille (clamped to 0..1000). */
 int32_t emu_steps_for_permille(int32_t permille);
 

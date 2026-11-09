@@ -35,6 +35,8 @@ static nice_sim_config_t s_cfg = {.travel_ms = NICE_SIM_DEFAULT_TRAVEL_MS, .chop
 static StaticSemaphore_t s_lock_storage;
 static SemaphoreHandle_t s_lock;
 static emu_glitch_t s_glitch;      /* guarded by s_lock */
+static emu_history_t s_history;    /* guarded by s_lock; outlives every re-init of the model */
+static bool s_pp_debounced_closed; /* guarded by s_lock */
 static uint32_t s_dropped_prints;  /* guarded by s_lock */
 static QueueHandle_t s_print_queue;
 
@@ -49,23 +51,26 @@ void emu_model_status(emu_status_t *out)
     out->state = nice_sim_state(&s_sim);
     out->position_permille = nice_sim_position_permille(&s_sim);
     out->cfg = s_cfg;
-    out->last_closure_ms = nice_sim_last_pp_closure_ms(&s_sim);
-    out->always_open_seen = nice_sim_always_open_seen(&s_sim);
+    out->last_closure_ms = s_history.last_closure_ms;
+    out->always_open_seen = s_history.always_open_seen;
+    out->closures = s_history.closures;
+    out->pp_edges = pp_input_edge_count();
     out->glitch_count = emu_glitch_count(&s_glitch);
     out->dropped_prints = s_dropped_prints;
     xSemaphoreGive(s_lock);
 }
 
-bool emu_model_reconfigure(const nice_sim_config_t *cfg)
+emu_reconfig_t emu_model_reconfigure(const nice_sim_config_t *cfg)
 {
     xSemaphoreTake(s_lock, portMAX_DELAY);
-    const bool allowed = nice_sim_state(&s_sim) == NICE_SIM_CLOSED;
-    if (allowed) {
+    const emu_reconfig_t result = emu_reconfigure_check(nice_sim_state(&s_sim) == NICE_SIM_CLOSED,
+                                                        pp_input_contact_closed(), s_pp_debounced_closed);
+    if (result == EMU_RECONFIG_OK) {
         s_cfg = *cfg;
         nice_sim_init(&s_sim, &s_cfg, now_ms());
     }
     xSemaphoreGive(s_lock);
-    return allowed;
+    return result;
 }
 
 /* Model lines go through a queue to a printer task, so a console write that blocks (UART FIFO full while the REPL
@@ -124,9 +129,11 @@ static void model_task(void *arg)
         xSemaphoreTake(s_lock, portMAX_DELAY);
         const uint32_t now = now_ms();
         if (pp_changed) {
-            nice_sim_set_pp(&s_sim, emu_debounce_stable(&pp), now);
-            if (!emu_debounce_stable(&pp)) {
-                post_print(PRINT_CLOSURE, nice_sim_last_pp_closure_ms(&s_sim));
+            s_pp_debounced_closed = emu_debounce_stable(&pp);
+            nice_sim_set_pp(&s_sim, s_pp_debounced_closed, now);
+            if (!s_pp_debounced_closed) {
+                emu_history_record_closure(&s_history, nice_sim_last_pp_closure_ms(&s_sim));
+                post_print(PRINT_CLOSURE, s_history.last_closure_ms);
             }
         }
         const uint32_t glitch_ms = emu_glitch_update(&s_glitch, pp_raw, emu_debounce_stable(&pp));
@@ -142,11 +149,11 @@ static void model_task(void *arg)
         nice_sim_tick(&s_sim, now);
         const bool flash_on = nice_sim_flash(&s_sim, now);
         const int32_t target = emu_steps_for_permille(nice_sim_position_permille(&s_sim));
-        const bool always_open = nice_sim_always_open_seen(&s_sim);
-        if (always_open && !always_open_reported) {
+        emu_history_note_always_open(&s_history, nice_sim_always_open_seen(&s_sim));
+        if (s_history.always_open_seen && !always_open_reported) {
             post_print(PRINT_ALWAYS_OPEN, 0);
         }
-        always_open_reported = always_open;
+        always_open_reported = s_history.always_open_seen;
         xSemaphoreGive(s_lock);
 
         flash_out_set(flash_on);
@@ -164,6 +171,7 @@ void app_main(void)
     s_lock = xSemaphoreCreateMutexStatic(&s_lock_storage);
     s_print_queue = xQueueCreate(PRINT_QUEUE_LEN, sizeof(print_event_t));
     emu_glitch_init(&s_glitch);
+    emu_history_init(&s_history);
     nice_sim_init(&s_sim, &s_cfg, now_ms());
 
     const bool tasks_ok = s_print_queue != NULL &&

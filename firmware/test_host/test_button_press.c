@@ -19,7 +19,8 @@ typedef struct {
     uint32_t long_at_ms;  // elapsed since start_ms when the long press was reported
 } rig_t;
 
-static void rig_init(rig_t *r)
+// A cold rig: the button state is as it is at power-up, with no sample taken yet.
+static void rig_init_cold(rig_t *r)
 {
     button_press_init(&r->button);
     r->now_ms = T0_MS;
@@ -48,6 +49,14 @@ static void rig_hold(rig_t *r, bool pressed, uint32_t duration_ms)
             r->now_ms += POLL_MS;
         }
     }
+}
+
+// A rig whose button has been seen released for longer than the debounce time, so presses can arm.
+static void rig_init(rig_t *r)
+{
+    rig_init_cold(r);
+    rig_hold(r, false, 2u * GATE_BUTTON_DEBOUNCE_MS);
+    r->now_ms += POLL_MS;
 }
 
 // A press of press_ms between two released samples.
@@ -144,8 +153,49 @@ static void test_two_short_presses_are_two_events(void)
     CHECK(r.longs == 0u);
 }
 
+static void test_button_held_from_the_first_sample_never_gives_long(void)
+{
+    rig_t r;
+    rig_init_cold(&r);
+    rig_hold(&r, true, 10000u);
+    CHECK(r.longs == 0u);
+    CHECK(r.shorts == 0u);
+    r.now_ms += POLL_MS;
+    rig_hold(&r, false, 1000u);
+    CHECK(r.shorts == 0u);  // releasing a stuck button is not a press either
+    CHECK(r.longs == 0u);
+}
+
+static void test_press_after_a_release_of_a_stuck_button_gives_long(void)
+{
+    rig_t r;
+    rig_init_cold(&r);
+    rig_hold(&r, true, 10000u);
+    r.now_ms += POLL_MS;
+    rig_hold(&r, false, 2u * GATE_BUTTON_DEBOUNCE_MS);
+    r.now_ms += POLL_MS;
+    r.start_ms = r.now_ms;
+    rig_hold(&r, true, GATE_BUTTON_LONG_PRESS_MS + POLL_MS);
+    CHECK(r.longs == 1u);
+}
+
+static void test_release_shorter_than_debounce_does_not_arm(void)
+{
+    rig_t r;
+    rig_init_cold(&r);
+    rig_hold(&r, true, 1000u);
+    r.now_ms += POLL_MS;
+    rig_hold(&r, false, GATE_BUTTON_DEBOUNCE_MS - 2u * POLL_MS);  // contact bounce of a stuck button
+    r.now_ms += POLL_MS;
+    rig_hold(&r, true, GATE_BUTTON_LONG_PRESS_MS + 1000u);
+    CHECK(r.longs == 0u);
+}
+
 int main(void)
 {
+    RUN_TEST(test_button_held_from_the_first_sample_never_gives_long);
+    RUN_TEST(test_press_after_a_release_of_a_stuck_button_gives_long);
+    RUN_TEST(test_release_shorter_than_debounce_does_not_arm);
     RUN_TEST(test_released_button_reports_nothing);
     RUN_TEST(test_short_press_is_reported_once_at_release);
     RUN_TEST(test_bounce_shorter_than_debounce_is_ignored);

@@ -51,6 +51,30 @@ void emu_chop_effective(uint16_t chop_hz, uint8_t duty_pct, uint32_t *period_ms,
     *on_ms = (period * duty_pct + 99u) / 100u;
 }
 
+emu_reconfig_t emu_reconfigure_check(bool model_closed, bool raw_contact_closed, bool debounced_contact_closed)
+{
+    if (!model_closed) {
+        return EMU_RECONFIG_NOT_CLOSED;
+    }
+    return raw_contact_closed || debounced_contact_closed ? EMU_RECONFIG_CONTACT_HELD : EMU_RECONFIG_OK;
+}
+
+void emu_history_init(emu_history_t *h)
+{
+    *h = (emu_history_t){0};
+}
+
+void emu_history_record_closure(emu_history_t *h, uint32_t length_ms)
+{
+    h->closures++;
+    h->last_closure_ms = length_ms;
+}
+
+void emu_history_note_always_open(emu_history_t *h, bool model_flag)
+{
+    h->always_open_seen = h->always_open_seen || model_flag;
+}
+
 int32_t emu_steps_for_permille(int32_t permille)
 {
     const int32_t clamped = permille < 0 ? 0 : (permille > PERMILLE_FULL ? PERMILLE_FULL : permille);

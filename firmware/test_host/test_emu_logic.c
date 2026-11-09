@@ -175,6 +175,39 @@ static void test_glitch_waits_for_the_input_to_settle_before_reporting(void) {
     CHECK(emu_glitch_update(&g, false, false) == 0u);
 }
 
+static void test_reconfigure_is_allowed_only_when_closed_and_the_contact_is_released(void) {
+    CHECK(emu_reconfigure_check(true, false, false) == EMU_RECONFIG_OK);
+    CHECK(emu_reconfigure_check(false, false, false) == EMU_RECONFIG_NOT_CLOSED);
+    CHECK(emu_reconfigure_check(false, true, true) == EMU_RECONFIG_NOT_CLOSED);
+}
+
+static void test_reconfigure_is_refused_while_the_contact_is_held_raw_or_debounced(void) {
+    // CLOSED does not mean released: the gate can reach the closed limit while PP is still held.
+    CHECK(emu_reconfigure_check(true, true, false) == EMU_RECONFIG_CONTACT_HELD);
+    CHECK(emu_reconfigure_check(true, false, true) == EMU_RECONFIG_CONTACT_HELD);
+    CHECK(emu_reconfigure_check(true, true, true) == EMU_RECONFIG_CONTACT_HELD);
+}
+
+static void test_history_counts_closures_and_keeps_the_last_length(void) {
+    emu_history_t h;
+    emu_history_init(&h);
+    CHECK(h.closures == 0u);
+    emu_history_record_closure(&h, 500u);
+    emu_history_record_closure(&h, 510u);
+    CHECK(h.closures == 2u);
+    CHECK(h.last_closure_ms == 510u);
+}
+
+static void test_history_always_open_flag_is_sticky(void) {
+    emu_history_t h;
+    emu_history_init(&h);
+    emu_history_note_always_open(&h, false);
+    CHECK(!h.always_open_seen);
+    emu_history_note_always_open(&h, true);
+    emu_history_note_always_open(&h, false);  // the model was re-initialised: the history keeps the flag
+    CHECK(h.always_open_seen);
+}
+
 static void test_steps_follow_position_permille(void) {
     CHECK(emu_steps_for_permille(0) == 0);
     CHECK(emu_steps_for_permille(1000) == EMU_STEPS_PER_TRAVEL);
@@ -325,6 +358,10 @@ int main(void) {
     RUN_TEST(test_glitch_ignores_a_clean_closure_with_bounce_on_both_edges);
     RUN_TEST(test_glitch_after_a_clean_closure_is_still_reported);
     RUN_TEST(test_glitch_waits_for_the_input_to_settle_before_reporting);
+    RUN_TEST(test_reconfigure_is_allowed_only_when_closed_and_the_contact_is_released);
+    RUN_TEST(test_reconfigure_is_refused_while_the_contact_is_held_raw_or_debounced);
+    RUN_TEST(test_history_counts_closures_and_keeps_the_last_length);
+    RUN_TEST(test_history_always_open_flag_is_sticky);
     RUN_TEST(test_steps_follow_position_permille);
     RUN_TEST(test_step_rate_at_the_shortest_travel_stays_below_2khz);
     RUN_TEST(test_debounce_ignores_a_glitch_shorter_than_the_window);
