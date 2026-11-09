@@ -27,6 +27,23 @@
 #define GATE_STEADY_AFTER_MS                                                          \
     ((3u * FLASH_SLOW_PERIOD_MS * GATE_LONGEST_PHASE_PCT * (100u + FLASH_PERIOD_TOLERANCE_PCT) + 19999u) / 20000u)
 
+/* Period of the decoder tick and the controller step (the gate task loop). */
+#define GATE_STEP_MS 10u
+
+/*
+ * A motion reading is fresh while the decoder's last edge is at most this old (Ruling S). A moving gate
+ * blinks, so its decoded edges come at most one half apart; a stopped gate is steadily lit and has none.
+ * Per blink period: the longest half including tolerance, plus 2 x GATE_EDGE_JITTER_MS (both edges of
+ * the half can move), plus FLASH_GLITCH_MS and one step (a fall is decoded only once the glitch filter
+ * has passed, at the next step). So a gate still blinking at that period always qualifies.
+ * Bench values: slow 625 + 30 + 15 + 10 = 680 ms, fast 250 + 30 + 15 + 10 = 305 ms.
+ * It is taken per blink type: one window sized for the slow blink would call a closing gate moving for
+ * up to 680 ms after it stopped, in a lit half that is only 250 ms long.
+ */
+#define GATE_FRESH_EDGE_MS(period_ms)                                                                    \
+    (GATE_PERIOD_MAX_MS((period_ms) * GATE_LONGEST_PHASE_PCT / 100u) + 2u * GATE_EDGE_JITTER_MS +       \
+     FLASH_GLITCH_MS + GATE_STEP_MS)
+
 /* Command handling, see the commands section of the spec. */
 #define GATE_PULSE_MS 500u            /* relay pulse length */
 #define GATE_PULSE_GAP_MS 1000u       /* minimum pause from the end of one pulse to the start of the next */

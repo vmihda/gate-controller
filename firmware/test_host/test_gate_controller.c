@@ -43,6 +43,7 @@ typedef struct {
     bool any_pulse;
     uint32_t last_pulse_ms;
     bool relay_refuses;   // the relay refuses every pulse while set
+    bool edges_stale;     // a motion state is fed without a recent FLASH edge (a stopped gate, held reading)
     unsigned refusals;
 } rig_t;
 
@@ -81,7 +82,9 @@ static void rig_run_lm(rig_t *r, gate_state_t state, gate_motion_t last_motion, 
 {
     for (uint32_t done = 0; done < duration_ms; done += TICK_MS) {
         const bool was_busy = gate_controller_busy(&r->ctl);
-        if (gate_controller_step(&r->ctl, state, last_motion, r->now_ms)) {
+        // A motion state normally comes from a blinking gate: fresh unless the test says otherwise.
+        const bool fresh = (state == GATE_STATE_OPENING || state == GATE_STATE_CLOSING) && !r->edges_stale;
+        if (gate_controller_step(&r->ctl, state, last_motion, fresh, r->now_ms)) {
             CHECK(was_busy);
             CHECK(state != GATE_STATE_UNKNOWN);
             if (r->any_pulse) {
@@ -947,11 +950,47 @@ static void test_no_pulse_function_refuses_every_pulse(void)
     gate_controller_command(&c, GATE_CMD_OPEN, g_t0);
     unsigned pulses = 0;
     for (uint32_t t = 0; t <= GATE_CONFIRM_TIMEOUT_MS + TICK_MS; t += TICK_MS) {
-        pulses += gate_controller_step(&c, GATE_STATE_CLOSED, GATE_MOTION_NONE, g_t0 + t) ? 1u : 0u;
+        pulses += gate_controller_step(&c, GATE_STATE_CLOSED, GATE_MOTION_NONE, false, g_t0 + t) ? 1u : 0u;
     }
     CHECK(pulses == 0u);
     CHECK(!gate_controller_busy(&c));
     CHECK(gate_controller_last_error(&c) == GATE_ERR_NO_CONFIRM);
+}
+
+// Ruling S, the reviewer's residual (hardening-review.md Minor 1): CLOSE while opening, the stop pulse
+// waits for the motion to be confirmed; the wall button stops the gate in a lit half meanwhile, so the
+// decoder still reports OPENING but its last edge grows old. Once it is older than GATE_FRESH_EDGE_MS the
+// stop is withheld, and the command ends with UNEXPECTED_STOP when the decoder shows the stop.
+static void test_stop_pulse_needs_a_fresh_edge(void)
+{
+    rig_t r;
+    rig_init(&r);
+    rig_run(&r, GATE_STATE_UNKNOWN, LEAD_MS);
+    rig_run(&r, GATE_STATE_OPENING, TICK_MS);
+    rig_command(&r, GATE_CMD_CLOSE);
+    rig_run(&r, GATE_STATE_OPENING, CORROBORATED_AFTER_MS - 2u * TICK_MS - SETTLE_MS);
+    r.edges_stale = true;  // the gate stopped in a lit half; the reading is held
+    rig_run(&r, GATE_STATE_OPENING, SETTLE_MS + LONG_MS / 10u);
+    CHECK(r.pulses == 0u);
+    CHECK(gate_controller_busy(&r.ctl));
+    rig_run_lm(&r, GATE_STATE_NOT_CLOSED, GATE_MOTION_OPENING, TICK_MS);
+    check_done(&r, GATE_ERR_UNEXPECTED_STOP);
+    rig_run_lm(&r, GATE_STATE_NOT_CLOSED, GATE_MOTION_OPENING, LONG_MS);
+    CHECK(r.pulses == 0u);
+}
+
+// A gap in the edges only holds the stop back: a fresh edge of the same blink lets it go out.
+static void test_stop_pulse_goes_out_once_an_edge_is_fresh_again(void)
+{
+    rig_t r;
+    rig_init_moving(&r, GATE_STATE_CLOSING);
+    r.edges_stale = true;
+    rig_command(&r, GATE_CMD_OPEN);
+    rig_run(&r, GATE_STATE_CLOSING, LONG_MS / 10u);
+    CHECK(r.pulses == 0u);
+    r.edges_stale = false;
+    rig_run(&r, GATE_STATE_CLOSING, TICK_MS);
+    CHECK(r.pulses == 1u);
 }
 
 int main(void)
@@ -992,6 +1031,8 @@ int main(void)
         RUN_TEST(test_due_pulse_wait_is_bounded);
         RUN_TEST(test_wrong_direction_stop_has_no_due_limit);
         RUN_TEST(test_no_pulse_function_refuses_every_pulse);
+        RUN_TEST(test_stop_pulse_needs_a_fresh_edge);
+        RUN_TEST(test_stop_pulse_goes_out_once_an_edge_is_fresh_again);
     }
     return MINITEST_RESULT();
 }

@@ -43,6 +43,10 @@ void flash_decoder_on_level(flash_decoder_t *d, bool lit, uint32_t now_ms);
 /* Call every 10 ms. */
 void flash_decoder_tick(flash_decoder_t *d, uint32_t now_ms);
 gate_state_t flash_decoder_state(const flash_decoder_t *d);
+/* True while the state is OPENING or CLOSING and the last decoded edge is at most
+ * GATE_FRESH_EDGE_MS of that blink old: the gate is still blinking, not stopped under a held reading.
+ * Call after flash_decoder_tick for now_ms. */
+bool flash_decoder_motion_fresh(const flash_decoder_t *d, uint32_t now_ms);
 /* Last motion before the current stationary state. */
 gate_motion_t flash_decoder_last_motion(const flash_decoder_t *d);
 

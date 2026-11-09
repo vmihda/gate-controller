@@ -20,6 +20,11 @@ _Static_assert(GATE_PERIOD_MIN_MS(LIT_SHARE(FLASH_FAST_PERIOD_MS)) > HALF_JITTER
                    GATE_PERIOD_MIN_MS(DARK_SHARE(FLASH_FAST_PERIOD_MS)) > HALF_JITTER_MS,
                "the widened bands must not reach zero");
 
+/* Freshness must be stricter than the hold of a reading, or it would add nothing. */
+_Static_assert(GATE_FRESH_EDGE_MS(FLASH_SLOW_PERIOD_MS) < GATE_STEADY_AFTER_MS &&
+                   GATE_FRESH_EDGE_MS(FLASH_FAST_PERIOD_MS) < GATE_STEADY_AFTER_MS,
+               "a fresh edge must be younger than a held reading");
+
 static bool fits(uint32_t ms, uint32_t nominal_ms, uint32_t jitter_ms)
 {
     return ms >= GATE_PERIOD_MIN_MS(nominal_ms) - jitter_ms && ms <= GATE_PERIOD_MAX_MS(nominal_ms) + jitter_ms;
@@ -142,6 +147,20 @@ void flash_decoder_tick(flash_decoder_t *d, uint32_t now_ms)
 gate_state_t flash_decoder_state(const flash_decoder_t *d)
 {
     return d->state;
+}
+
+bool flash_decoder_motion_fresh(const flash_decoder_t *d, uint32_t now_ms)
+{
+    /* A motion state exists only inside a run of edges, so last_any_edge_ms is the last decoded edge. */
+    uint32_t window_ms = 0;
+    switch (d->state) {
+    case GATE_STATE_OPENING: window_ms = GATE_FRESH_EDGE_MS(FLASH_SLOW_PERIOD_MS); break;
+    case GATE_STATE_CLOSING: window_ms = GATE_FRESH_EDGE_MS(FLASH_FAST_PERIOD_MS); break;
+    case GATE_STATE_UNKNOWN:
+    case GATE_STATE_CLOSED:
+    case GATE_STATE_NOT_CLOSED: return false;
+    }
+    return (uint32_t)(now_ms - d->last_any_edge_ms) <= window_ms;
 }
 
 gate_motion_t flash_decoder_last_motion(const flash_decoder_t *d)

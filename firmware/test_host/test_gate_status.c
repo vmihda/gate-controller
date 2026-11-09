@@ -43,11 +43,11 @@ static void test_a_taken_command_is_published_even_if_nothing_changed(void) {
 static void test_close_on_a_closed_gate_leaves_the_status_unchanged_but_is_published(void) {
     gate_controller_t c;
     gate_controller_init(&c, 0u, accept_pulse, NULL);
-    (void)gate_controller_step(&c, GATE_STATE_CLOSED, GATE_MOTION_NONE, 10u);
+    (void)gate_controller_step(&c, GATE_STATE_CLOSED, GATE_MOTION_NONE, false, 10u);
     const gate_status_t before = {GATE_STATE_CLOSED, gate_controller_busy(&c), gate_controller_last_error(&c)};
 
     gate_controller_command(&c, GATE_CMD_CLOSE, 20u);
-    CHECK(!gate_controller_step(&c, GATE_STATE_CLOSED, GATE_MOTION_NONE, 20u));
+    CHECK(!gate_controller_step(&c, GATE_STATE_CLOSED, GATE_MOTION_NONE, false, 20u));
     const gate_status_t after = {GATE_STATE_CLOSED, gate_controller_busy(&c), gate_controller_last_error(&c)};
 
     CHECK(!gate_status_publish_due(&before, &after, false));
@@ -57,11 +57,11 @@ static void test_close_on_a_closed_gate_leaves_the_status_unchanged_but_is_publi
 static void test_open_on_an_open_gate_leaves_the_status_unchanged_but_is_published(void) {
     gate_controller_t c;
     gate_controller_init(&c, 0u, accept_pulse, NULL);
-    (void)gate_controller_step(&c, GATE_STATE_NOT_CLOSED, GATE_MOTION_NONE, 10u);
+    (void)gate_controller_step(&c, GATE_STATE_NOT_CLOSED, GATE_MOTION_NONE, false, 10u);
     const gate_status_t before = {GATE_STATE_NOT_CLOSED, gate_controller_busy(&c), gate_controller_last_error(&c)};
 
     gate_controller_command(&c, GATE_CMD_OPEN, 20u);
-    CHECK(!gate_controller_step(&c, GATE_STATE_NOT_CLOSED, GATE_MOTION_NONE, 20u));
+    CHECK(!gate_controller_step(&c, GATE_STATE_NOT_CLOSED, GATE_MOTION_NONE, false, 20u));
     const gate_status_t after = {GATE_STATE_NOT_CLOSED, gate_controller_busy(&c), gate_controller_last_error(&c)};
 
     CHECK(!gate_status_publish_due(&before, &after, false));

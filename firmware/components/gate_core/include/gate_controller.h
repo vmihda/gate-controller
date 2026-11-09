@@ -82,13 +82,16 @@ void gate_controller_command(gate_controller_t *c, gate_cmd_t cmd, uint32_t now_
  * exception is the stop for a wrong direction: it stays due while the gate may still be closing against
  * OPEN, and the command ends only when it is sent (WRONG_DIRECTION), when the gate is seen stopped or
  * closed (WRONG_DIRECTION, no pulse), or GATE_MAX_TRAVEL_MS after the plan (TRAVEL_TIMEOUT).
- * A pulse that stops a moving gate needs the motion confirmed: OPENING or CLOSING reported without a
- * break for longer than GATE_STEADY_AFTER_MS. The decoder holds one reading at most that long after its
+ * A pulse that stops a moving gate needs fresh, confirmed motion. Fresh: `motion_fresh`, from
+ * flash_decoder_motion_fresh, says a FLASH edge came within one blink half (Ruling S); a stopped gate is
+ * lit without edges, so a held reading of it is never fresh. Confirmed: OPENING or CLOSING reported
+ * without a break for longer than GATE_STEADY_AFTER_MS. The decoder holds one reading at most that long after its
  * last edge, so a confirmed motion went on after it was recognized. A single reading can come from a
  * gate that already stopped (an obstacle reversal that ended, a period cut by a stop), and a pulse into
  * a stopped gate starts it. Until then the pulse waits; if the motion ends first, the command ends
  * with an error and no pulse. */
-bool gate_controller_step(gate_controller_t *c, gate_state_t state, gate_motion_t last_motion, uint32_t now_ms);
+bool gate_controller_step(gate_controller_t *c, gate_state_t state, gate_motion_t last_motion, bool motion_fresh,
+                          uint32_t now_ms);
 bool gate_controller_busy(const gate_controller_t *c);
 /* Result of the last finished command; cleared when a new command starts. */
 gate_error_t gate_controller_last_error(const gate_controller_t *c);

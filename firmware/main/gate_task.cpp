@@ -92,7 +92,8 @@ public:
 
         const gate_state_t state = flash_decoder_state(&decoder_);
         // A refused pulse stays due in the controller and is asked for again on a later step.
-        gate_controller_step(&controller_, state, flash_decoder_last_motion(&decoder_), last_ms_);
+        gate_controller_step(&controller_, state, flash_decoder_last_motion(&decoder_),
+                             flash_decoder_motion_fresh(&decoder_, last_ms_), last_ms_);
 
         const gate_status_t status = current_status();
         if (gate_status_publish_due(&s_status, &status, command_taken)) {

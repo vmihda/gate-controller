@@ -107,7 +107,8 @@ static void bench_step_1ms(bench_t *b)
     if (b->steps % 10u == 0u) {
         flash_decoder_tick(&b->decoder, b->now);
         (void)gate_controller_step(&b->controller, flash_decoder_state(&b->decoder),
-                                   flash_decoder_last_motion(&b->decoder), b->now);  /* pulses go through bench_relay */
+                                   flash_decoder_last_motion(&b->decoder), flash_decoder_motion_fresh(&b->decoder, b->now),
+                                   b->now);  /* pulses go through bench_relay */
     }
 }
 
@@ -404,7 +405,7 @@ static void test_open_after_truncated_slow_period_sends_no_pulse(void)
                     gate_controller_command(&controller, GATE_CMD_OPEN, base + t);
                 }
                 if (gate_controller_step(&controller, flash_decoder_state(&decoder), flash_decoder_last_motion(&decoder),
-                                         base + t)) {
+                                         flash_decoder_motion_fresh(&decoder, base + t), base + t)) {
                     pulses++;
                 }
             }
@@ -576,7 +577,7 @@ static void test_flickering_motion_reading_ends_the_command(void)
                 gate_controller_command(&controller, GATE_CMD_OPEN, base + t);
             }
             if (gate_controller_step(&controller, flash_decoder_state(&decoder), flash_decoder_last_motion(&decoder),
-                                     base + t)) {
+                                     flash_decoder_motion_fresh(&decoder, base + t), base + t)) {
                 pulses++;
             }
             if (t > command_ms && done_after_ms == UINT32_MAX && !gate_controller_busy(&controller)) {
@@ -692,6 +693,57 @@ static void test_stop_refused_until_the_gate_closes_ends_without_pulse(void)
     }
 }
 
+/* Codex hardening round 4: the reserved stop is refused for a long time. Meanwhile, at plan +4180 ms
+ * while FLASH is lit, the wall button stops the closing, opens briefly and stops again (100 ms presses,
+ * 100 ms apart). FLASH stays lit, so the decoder still reports the confirmed CLOSING for a while. The
+ * relay recovers at plan +4690 ms: the stop must not go out, because no FLASH edge says the gate is
+ * still moving; a pulse would start the stopped gate closing against OPEN. */
+static void test_stop_after_the_gate_stopped_unseen_is_withheld(void)
+{
+    const uint32_t wall_at_ms = 4180u;
+    const uint32_t relay_back_at_ms = 4690u;
+    const uint32_t starts[] = {0u, UINT32_MAX - 23000u};
+    for (uint32_t i = 0; i < sizeof starts / sizeof starts[0]; i++) {
+        bench_t b;
+        bench_init(&b, 0, 0, starts[i]);
+        set_up_open_that_closes(&b);
+        bool due_seen = false;
+        bool walls_done = false;
+        bool lit_at_wall = false;
+        uint32_t planned_ms = 0;
+        for (uint32_t t = 0; t < 12000u; t += 10u) {
+            if (!due_seen && wrong_stop_due(&b)) {
+                due_seen = true;
+                planned_ms = b.controller.phase_ms;
+            }
+            const uint32_t since_plan = b.now - planned_ms;
+            b.relay_down = due_seen && since_plan < relay_back_at_ms;
+            if (due_seen && !walls_done && since_plan >= wall_at_ms) {
+                walls_done = true;
+                lit_at_wall = b.flash_level;
+                wall_press(&b, 100);
+                bench_run(&b, 100);
+                wall_press(&b, 100);
+                bench_run(&b, 100);
+                wall_press(&b, 100);
+            }
+            bench_run(&b, 10);
+        }
+
+        const int failures_before = minitest_failures;
+        CHECK(due_seen && walls_done && lit_at_wall);  /* the premises of the sequence */
+        CHECK(b.pulse_count == 2u);
+        CHECK(nice_sim_state(&b.nice) == NICE_SIM_STOPPED);
+        CHECK(!gate_controller_busy(&b.controller));
+        CHECK(gate_controller_last_error(&b.controller) == GATE_ERR_WRONG_DIRECTION);
+        if (minitest_failures != failures_before) {
+            printf("  start %u: pulses %u, error %d, nice state %d, busy %d\n", (unsigned)starts[i],
+                   (unsigned)b.pulse_count, (int)gate_controller_last_error(&b.controller),
+                   (int)nice_sim_state(&b.nice), (int)gate_controller_busy(&b.controller));
+        }
+    }
+}
+
 int main(void)
 {
     RUN_TEST(test_open_from_every_pose);
@@ -710,5 +762,6 @@ int main(void)
     RUN_TEST(test_flickering_motion_reading_ends_the_command);
     RUN_TEST(test_stop_refused_past_the_due_limit_is_still_sent);
     RUN_TEST(test_stop_refused_until_the_gate_closes_ends_without_pulse);
+    RUN_TEST(test_stop_after_the_gate_stopped_unseen_is_withheld);
     return MINITEST_RESULT();
 }

@@ -46,6 +46,7 @@ typedef struct {
     bool raw_lit;
     bool seen[STATE_COUNT];
     uint32_t first_ms[STATE_COUNT];  // elapsed since mark when a state was first seen
+    unsigned stale_motion_ticks;     // ticks since mark with a motion state that is not fresh
 } rig_t;
 
 static void rig_init(rig_t *r, uint32_t t0)
@@ -62,6 +63,7 @@ static void rig_mark(rig_t *r)
     r->mark_ms = r->now_ms;
     memset(r->seen, 0, sizeof r->seen);
     memset(r->first_ms, 0, sizeof r->first_ms);
+    r->stale_motion_ticks = 0;
 }
 
 static signal_t sig_steady(const rig_t *r, bool lit)
@@ -145,6 +147,11 @@ static void rig_step(rig_t *r, const signal_t *s)
 
     if ((uint32_t)(r->now_ms - r->start_ms) % TICK_PERIOD_MS == 0u) {
         flash_decoder_tick(&r->decoder, r->now_ms);
+        const gate_state_t ticked = flash_decoder_state(&r->decoder);
+        if ((ticked == GATE_STATE_OPENING || ticked == GATE_STATE_CLOSING) &&
+            !flash_decoder_motion_fresh(&r->decoder, r->now_ms)) {
+            r->stale_motion_ticks++;
+        }
     }
     const gate_state_t state = flash_decoder_state(&r->decoder);
     if (!r->seen[state]) {
@@ -375,8 +382,12 @@ static void test_truncated_slow_period_at_wall_stop_is_not_closing(void)
 
 // A stop at any moment of the blink, lit (stopped or open) or dark (closed), never shows the other
 // motion: a truncated last period must not be read as the other blink.
+// The motion reading stays fresh on every tick while the gate blinks, and stops being fresh at most one
+// fresh window (plus a tick) after the stop.
 static void check_stop_never_reverses(uint32_t period_ms, gate_state_t motion, gate_state_t opposite)
 {
+    const uint32_t fresh_window_ms =
+        GATE_FRESH_EDGE_MS(motion == GATE_STATE_OPENING ? FLASH_SLOW_PERIOD_MS : FLASH_FAST_PERIOD_MS);
     const bool stop_levels[] = {true, false};
     for (uint32_t stop = 3u * period_ms; stop < 4u * period_ms; stop += STOP_STEP_MS) {
         for (size_t i = 0; i < sizeof stop_levels / sizeof stop_levels[0]; i++) {
@@ -386,8 +397,12 @@ static void check_stop_never_reverses(uint32_t period_ms, gate_state_t motion, g
             rig_run(&r, &s, GATE_STEADY_AFTER_MS + 100u);
             rig_mark(&r);
             s = sig_stopping(sig_blink(&r, period_ms, 0u), stop, stop_levels[i]);
-            rig_run(&r, &s, stop + 2u * GATE_STEADY_AFTER_MS);
+            rig_run(&r, &s, stop);
             const int failures_before = minitest_failures;
+            CHECK(r.stale_motion_ticks == 0u);  // fresh on every tick while it blinks
+            rig_run(&r, &s, fresh_window_ms + TICK_PERIOD_MS);
+            CHECK(!flash_decoder_motion_fresh(&r.decoder, r.now_ms));  // stopped: no longer fresh
+            rig_run(&r, &s, 2u * GATE_STEADY_AFTER_MS);
             CHECK(r.seen[motion]);
             CHECK(!r.seen[opposite]);
             CHECK(rig_state(&r) == (stop_levels[i] ? GATE_STATE_NOT_CLOSED : GATE_STATE_CLOSED));
@@ -466,6 +481,7 @@ static void check_deadline(uint32_t period_ms, gate_state_t expected, gate_state
                 CHECK(r.seen[expected]);
                 CHECK(r.first_ms[expected] - from_ms <= limit_ms - TICK_PERIOD_MS);
                 CHECK(!r.seen[opposite]);
+                CHECK(r.stale_motion_ticks == 0u);  // a blinking gate always reads fresh
                 if (minitest_failures != failures_before) {
                     printf("  period %u ms, shift %u ms, chop %u/%u ms +%u, start %d: first at %u ms, change at %u ms\n",
                            (unsigned)period_ms, (unsigned)shift, (unsigned)CHOPS[c].on_ms, (unsigned)CHOPS[c].period_ms,

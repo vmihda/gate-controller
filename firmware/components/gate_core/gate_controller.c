@@ -73,11 +73,12 @@ static void track(gate_controller_t *c, gate_state_t state, uint32_t now_ms)
     }
 }
 
-/* See gate_controller_step in the header: a motion must be confirmed before a pulse may stop it. */
-static bool evidence_holds(const gate_controller_t *c, gate_state_t state)
+/* See gate_controller_step in the header: a motion must be fresh and confirmed before a pulse may stop it.
+ * A pulse from a steady state (CLOSED, NOT_CLOSED) needs no edge. */
+static bool evidence_holds(const gate_controller_t *c, gate_state_t state, bool motion_fresh)
 {
     const bool moving = state == GATE_STATE_OPENING || state == GATE_STATE_CLOSING;
-    return !moving || c->seen_confirmed;
+    return !moving || (c->seen_confirmed && motion_fresh);
 }
 
 static bool unknown_too_long(const gate_controller_t *c, uint32_t now_ms)
@@ -194,7 +195,8 @@ void gate_controller_command(gate_controller_t *c, gate_cmd_t cmd, uint32_t now_
     c->unknown_since_ms = now_ms;
 }
 
-bool gate_controller_step(gate_controller_t *c, gate_state_t state, gate_motion_t last_motion, uint32_t now_ms)
+bool gate_controller_step(gate_controller_t *c, gate_state_t state, gate_motion_t last_motion, bool motion_fresh,
+                          uint32_t now_ms)
 {
     track(c, state, now_ms);
     if (!c->active) {
@@ -257,7 +259,7 @@ bool gate_controller_step(gate_controller_t *c, gate_state_t state, gate_motion_
     }
 
     /* A due pulse fires only while the gate is in the planned state, so never into UNKNOWN. */
-    return c->active && c->phase == GATE_PHASE_PULSE && state == c->pulse_from && evidence_holds(c, state) &&
+    return c->active && c->phase == GATE_PHASE_PULSE && state == c->pulse_from && evidence_holds(c, state, motion_fresh) &&
            try_fire(c, state, now_ms);
 }
 
