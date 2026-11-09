@@ -32,7 +32,7 @@ static void test_chop_accepts_hz_and_duty(void) {
     CHECK(emu_parse_chop("100", "30", &hz, &duty));
     CHECK(hz == 100u);
     CHECK(duty == 30u);
-    CHECK(emu_parse_chop("200", "99", &hz, &duty));
+    CHECK(emu_parse_chop("100", "99", &hz, &duty));
     CHECK(emu_parse_chop("1", "1", &hz, &duty));
 }
 
@@ -49,7 +49,7 @@ static void test_chop_zero_means_steady_and_ignores_duty(void) {
 static void test_chop_rejects_bad_hz_and_duty(void) {
     uint16_t hz = 55;
     uint8_t duty = 42;
-    CHECK(!emu_parse_chop("201", "30", &hz, &duty));
+    CHECK(!emu_parse_chop("101", "30", &hz, &duty));
     CHECK(!emu_parse_chop("100", "0", &hz, &duty));
     CHECK(!emu_parse_chop("100", "100", &hz, &duty));
     CHECK(!emu_parse_chop("100", NULL, &hz, &duty));
@@ -59,6 +59,120 @@ static void test_chop_rejects_bad_hz_and_duty(void) {
     CHECK(!emu_parse_chop(NULL, "30", &hz, &duty));
     CHECK(hz == 55u);
     CHECK(duty == 42u);
+}
+
+static void test_chop_effective_period_and_on_time_follow_whole_milliseconds(void) {
+    uint32_t period = 0;
+    uint32_t on = 0;
+    emu_chop_effective(100, 30, &period, &on);
+    CHECK(period == 10u);
+    CHECK(on == 3u);
+    emu_chop_effective(50, 50, &period, &on);
+    CHECK(period == 20u);
+    CHECK(on == 10u);
+    emu_chop_effective(70, 30, &period, &on);  // 1000 / 70 rounds down to 14 ms; 30 % of 14 ms needs 5 ms
+    CHECK(period == 14u);
+    CHECK(on == 5u);
+}
+
+// Feeds one raw sample through the debounce and the glitch observer, as the model task does.
+typedef struct {
+    emu_debounce_t debounce;
+    emu_glitch_t glitch;
+    uint32_t closures;
+    uint32_t glitch_ms_total;
+    uint32_t glitches;
+} observed_input_t;
+
+static void observed_init(observed_input_t *o) {
+    emu_debounce_init(&o->debounce, false);
+    emu_glitch_init(&o->glitch);
+    o->closures = 0;
+    o->glitch_ms_total = 0;
+    o->glitches = 0;
+}
+
+static void observed_feed(observed_input_t *o, bool raw, uint32_t samples) {
+    for (uint32_t i = 0; i < samples; i++) {
+        const bool changed = emu_debounce_update(&o->debounce, raw);
+        if (changed && emu_debounce_stable(&o->debounce)) {
+            o->closures++;
+        }
+        const uint32_t g = emu_glitch_update(&o->glitch, raw, emu_debounce_stable(&o->debounce));
+        if (g > 0u) {
+            o->glitches++;
+            o->glitch_ms_total += g;
+        }
+    }
+}
+
+static void test_glitch_reports_a_two_ms_blip(void) {
+    observed_input_t o;
+    observed_init(&o);
+    observed_feed(&o, false, 50);
+    observed_feed(&o, true, 2);
+    observed_feed(&o, false, 50);
+    CHECK(o.closures == 0u);
+    CHECK(o.glitches == 1u);
+    CHECK(o.glitch_ms_total == 2u);
+    CHECK(emu_glitch_count(&o.glitch) == 1u);
+}
+
+static void test_glitch_reports_chatter_as_one_episode_with_its_closed_time(void) {
+    observed_input_t o;
+    observed_init(&o);
+    for (int i = 0; i < 10; i++) {  // 3 ms closed, 2 ms open, never 5 ms in a row
+        observed_feed(&o, true, 3);
+        observed_feed(&o, false, 2);
+    }
+    observed_feed(&o, false, 50);
+    CHECK(o.closures == 0u);
+    CHECK(o.glitches == 1u);
+    CHECK(o.glitch_ms_total == 30u);
+}
+
+static void test_glitch_ignores_a_clean_closure_with_bounce_on_both_edges(void) {
+    observed_input_t o;
+    observed_init(&o);
+    observed_feed(&o, false, 50);
+    // Leading bounce, then 500 ms closed with a bounce on release.
+    observed_feed(&o, true, 1);
+    observed_feed(&o, false, 1);
+    observed_feed(&o, true, 2);
+    observed_feed(&o, false, 1);
+    observed_feed(&o, true, 500);
+    observed_feed(&o, false, 2);
+    observed_feed(&o, true, 1);
+    observed_feed(&o, false, 1);
+    observed_feed(&o, true, 1);
+    observed_feed(&o, false, 100);
+    CHECK(o.closures == 1u);
+    CHECK(o.glitches == 0u);
+    CHECK(emu_glitch_count(&o.glitch) == 0u);
+}
+
+static void test_glitch_after_a_clean_closure_is_still_reported(void) {
+    observed_input_t o;
+    observed_init(&o);
+    observed_feed(&o, true, 500);
+    observed_feed(&o, false, 20);
+    observed_feed(&o, true, 2);
+    observed_feed(&o, false, 20);
+    CHECK(o.closures == 1u);
+    CHECK(o.glitches == 1u);
+    CHECK(o.glitch_ms_total == 2u);
+}
+
+static void test_glitch_waits_for_the_input_to_settle_before_reporting(void) {
+    emu_glitch_t g;
+    emu_glitch_init(&g);
+    CHECK(emu_glitch_update(&g, true, false) == 0u);
+    CHECK(emu_glitch_update(&g, true, false) == 0u);
+    for (uint32_t i = 0; i < EMU_DEBOUNCE_SAMPLES - 1u; i++) {
+        CHECK(emu_glitch_update(&g, false, false) == 0u);
+    }
+    CHECK(emu_glitch_update(&g, false, false) == 2u);
+    CHECK(emu_glitch_update(&g, false, false) == 0u);
 }
 
 static void test_steps_follow_position_permille(void) {
@@ -205,6 +319,12 @@ int main(void) {
     RUN_TEST(test_chop_accepts_hz_and_duty);
     RUN_TEST(test_chop_zero_means_steady_and_ignores_duty);
     RUN_TEST(test_chop_rejects_bad_hz_and_duty);
+    RUN_TEST(test_chop_effective_period_and_on_time_follow_whole_milliseconds);
+    RUN_TEST(test_glitch_reports_a_two_ms_blip);
+    RUN_TEST(test_glitch_reports_chatter_as_one_episode_with_its_closed_time);
+    RUN_TEST(test_glitch_ignores_a_clean_closure_with_bounce_on_both_edges);
+    RUN_TEST(test_glitch_after_a_clean_closure_is_still_reported);
+    RUN_TEST(test_glitch_waits_for_the_input_to_settle_before_reporting);
     RUN_TEST(test_steps_follow_position_permille);
     RUN_TEST(test_step_rate_at_the_shortest_travel_stays_below_2khz);
     RUN_TEST(test_debounce_ignores_a_glitch_shorter_than_the_window);

@@ -13,8 +13,9 @@ extern "C" {
 /* Travel time bounds for the `travel` command. The lower bound keeps the step rate under 2 kHz. */
 #define EMU_TRAVEL_MIN_MS 5000u
 #define EMU_TRAVEL_MAX_MS 60000u
-/* Chop frequency bound for the `chop` command; the model rounds the period down to whole milliseconds. */
-#define EMU_CHOP_MAX_HZ 200u
+/* Chop frequency bound for the `chop` command. The model works in whole milliseconds, so 100 Hz (10 ms period)
+ * is the highest rate where the duty still has a usable resolution. */
+#define EMU_CHOP_MAX_HZ 100u
 
 /* Full travel in motor steps: 3 turns of a 200-step motor at 1/16 microstepping (3 * 200 * 16).
  * 15 s travel gives 640 steps/s; the shortest allowed travel (5 s) gives 1920 steps/s, under the 2 kHz limit
@@ -35,6 +36,9 @@ bool emu_parse_travel(const char *text, uint32_t *travel_ms);
 /* hz "0" means steady FLASH: duty is then optional (may be NULL) and ignored. Otherwise duty is 1..99. */
 bool emu_parse_chop(const char *hz, const char *duty, uint16_t *chop_hz, uint8_t *duty_pct);
 
+/* Chop period and on-time in whole milliseconds as nice_sim produces them (period rounds down, on-time rounds up). */
+void emu_chop_effective(uint16_t chop_hz, uint8_t duty_pct, uint32_t *period_ms, uint32_t *on_ms);
+
 /* Motor step target for a gate position in permille (clamped to 0..1000). */
 int32_t emu_steps_for_permille(int32_t permille);
 
@@ -48,6 +52,24 @@ void emu_debounce_init(emu_debounce_t *d, bool initial);
  * same number of samples, so the length of a pulse is preserved up to the bounce time. */
 bool emu_debounce_update(emu_debounce_t *d, bool raw);
 bool emu_debounce_stable(const emu_debounce_t *d);
+
+/* Raw PP observer next to the debounce. The debounce hides closed periods shorter than EMU_DEBOUNCE_SAMPLES and
+ * chatter; this reports them so that "no closure" on the bench also proves "no short closure".
+ * An episode is the raw closed time collected while the debounced level is open, from the first closed sample until
+ * the raw input has been open for EMU_DEBOUNCE_SAMPLES samples. If the debounce accepts a closure meanwhile, the
+ * episode belongs to that closure (leading bounce) and is dropped. Bounce on release comes before the debounced
+ * level falls, so it is not counted either. */
+typedef struct {
+    uint32_t pending_ms;
+    uint32_t open_run;
+    uint32_t count;
+} emu_glitch_t;
+
+void emu_glitch_init(emu_glitch_t *g);
+/* Call once per 1 ms sample, after emu_debounce_update. Returns the closed milliseconds of a finished glitch
+ * episode (and counts it), otherwise 0. */
+uint32_t emu_glitch_update(emu_glitch_t *g, bool raw_closed, bool debounced_closed);
+uint32_t emu_glitch_count(const emu_glitch_t *g);
 
 typedef struct {
     int32_t position;

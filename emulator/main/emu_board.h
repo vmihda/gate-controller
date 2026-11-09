@@ -20,6 +20,8 @@ typedef struct {
     nice_sim_config_t cfg;
     uint32_t last_closure_ms;
     bool always_open_seen;
+    uint32_t glitch_count;    /* raw PP closed episodes the debounce did not turn into a closure */
+    uint32_t dropped_prints;  /* model lines lost because the print queue was full */
 } emu_status_t;
 
 /* pp_input.c: raw levels, debounced by the model task. */

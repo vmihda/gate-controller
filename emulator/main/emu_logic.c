@@ -44,6 +44,13 @@ bool emu_parse_chop(const char *hz, const char *duty, uint16_t *chop_hz, uint8_t
     return true;
 }
 
+void emu_chop_effective(uint16_t chop_hz, uint8_t duty_pct, uint32_t *period_ms, uint32_t *on_ms)
+{
+    const uint32_t period = 1000u / chop_hz > 0u ? 1000u / chop_hz : 1u;
+    *period_ms = period;
+    *on_ms = (period * duty_pct + 99u) / 100u;
+}
+
 int32_t emu_steps_for_permille(int32_t permille)
 {
     const int32_t clamped = permille < 0 ? 0 : (permille > PERMILLE_FULL ? PERMILLE_FULL : permille);
@@ -73,6 +80,38 @@ bool emu_debounce_update(emu_debounce_t *d, bool raw)
 bool emu_debounce_stable(const emu_debounce_t *d)
 {
     return d->stable;
+}
+
+void emu_glitch_init(emu_glitch_t *g)
+{
+    *g = (emu_glitch_t){0};
+}
+
+uint32_t emu_glitch_update(emu_glitch_t *g, bool raw_closed, bool debounced_closed)
+{
+    if (debounced_closed) {
+        g->pending_ms = 0;
+        g->open_run = 0;
+        return 0;
+    }
+    if (raw_closed) {
+        g->pending_ms++;
+        g->open_run = 0;
+        return 0;
+    }
+    if (g->pending_ms == 0 || ++g->open_run < EMU_DEBOUNCE_SAMPLES) {
+        return 0;
+    }
+    const uint32_t closed_ms = g->pending_ms;
+    g->pending_ms = 0;
+    g->open_run = 0;
+    g->count++;
+    return closed_ms;
+}
+
+uint32_t emu_glitch_count(const emu_glitch_t *g)
+{
+    return g->count;
 }
 
 void emu_stepper_init(emu_stepper_t *st)

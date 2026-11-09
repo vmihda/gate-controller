@@ -32,8 +32,15 @@ static int apply_config(const nice_sim_config_t *cfg)
         printf("refused: the model must be CLOSED to change the configuration\n");
         return 1;
     }
-    printf("ok: travel %" PRIu32 " ms, chop %u Hz at %u %%\n", cfg->travel_ms, (unsigned)cfg->chop_hz,
-           (unsigned)cfg->chop_duty_pct);
+    if (cfg->chop_hz == 0) {
+        printf("ok: travel %" PRIu32 " ms, FLASH steady\n", cfg->travel_ms);
+    } else {
+        uint32_t period_ms = 0;
+        uint32_t on_ms = 0;
+        emu_chop_effective(cfg->chop_hz, cfg->chop_duty_pct, &period_ms, &on_ms);
+        printf("ok: travel %" PRIu32 " ms, chop %u Hz at %u %% = period %" PRIu32 " ms, on %" PRIu32 " ms\n",
+               cfg->travel_ms, (unsigned)cfg->chop_hz, (unsigned)cfg->chop_duty_pct, period_ms, on_ms);
+    }
     return 0;
 }
 
@@ -72,10 +79,10 @@ static int cmd_status(int argc, char **argv)
     emu_status_t status;
     emu_model_status(&status);
     printf("state=%s position=%d/1000 travel_ms=%" PRIu32 " chop_hz=%u chop_duty=%u last_pp_closure_ms=%" PRIu32
-           " always_open=%s\n",
+           " always_open=%s pp_glitches=%" PRIu32 " dropped_prints=%" PRIu32 "\n",
            emu_state_name(status.state), (int)status.position_permille, status.cfg.travel_ms,
            (unsigned)status.cfg.chop_hz, (unsigned)status.cfg.chop_duty_pct, status.last_closure_ms,
-           status.always_open_seen ? "yes" : "no");
+           status.always_open_seen ? "yes" : "no", status.glitch_count, status.dropped_prints);
     return 0;
 }
 
