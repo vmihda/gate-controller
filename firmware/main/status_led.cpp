@@ -20,12 +20,12 @@ const char *const TAG = "status_led";
 constexpr TickType_t refresh_period = pdMS_TO_TICKS(20);
 constexpr uint32_t task_stack_bytes = 2560;
 constexpr UBaseType_t task_priority = 2;
-constexpr uint32_t show_duration_ms = 3000;
+constexpr uint64_t show_duration_ms = 3000;
 
 std::atomic<bool> s_resetting{false};
 std::atomic<bool> s_commissioned{false};
 std::atomic<bool> s_wifi_connected{false};
-std::atomic<uint32_t> s_show_until_ms{0};
+std::atomic<uint64_t> s_show_until_ms{0};  // uptime_ms(); 0 = never set, never showing
 
 void write_led(bool on)
 {
@@ -44,10 +44,10 @@ void status_led_task(void *)
             .started = gate.state != GATE_STATE_UNKNOWN,
         };
         const led_pattern_t pattern = status_policy_select(&inputs);
-        const uint32_t now = clock_ms();
-        // Wrap-safe "now is before s_show_until_ms".
-        const bool showing = static_cast<int32_t>(s_show_until_ms.load() - now) > 0;
-        write_led((pattern == LED_OK && showing) || status_policy_led_on(pattern, now));
+        const uint64_t now = uptime_ms();
+        const bool showing = now < s_show_until_ms.load();
+        // The pattern is periodic, so the 32-bit wrap of its time only shifts the phase.
+        write_led((pattern == LED_OK && showing) || status_policy_led_on(pattern, static_cast<uint32_t>(now)));
         vTaskDelay(refresh_period);
     }
 }
@@ -71,7 +71,7 @@ esp_err_t status_led_start()
 
 void status_led_show_for_a_moment()
 {
-    s_show_until_ms.store(clock_ms() + show_duration_ms);
+    s_show_until_ms.store(uptime_ms() + show_duration_ms);
 }
 
 void status_led_set_resetting()
