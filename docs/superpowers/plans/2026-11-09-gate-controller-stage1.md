@@ -293,11 +293,11 @@ esp_err_t gate_task_start(gate_state_listener on_change);
 void gate_task_command(gate_cmd_t cmd);  // thread-safe, from Matter or console
 ```
 - Kconfig: `GATE_SIM` (без Matter, консоль `open`, `close`, `status`), `GATE_DEMO` (ворота внутри прошивки на `nice_sim`, без стенда), `GATE_ENDPOINT_KIND` = `CLOSURE` | `WINDOW_COVERING` | `DOOR_LOCK`.
-- Сторожевые таймеры: `CONFIG_ESP_TASK_WDT_PANIC=y`, таймаут 1 с, задача реле подписана; `CONFIG_ESP_INT_WDT=y`. Импульс через RMT, вывод реле настраивается только в `relay_out_init`. Разметка: на C6 копия `../toggle-gate/firmware/partitions.csv`, на S3 своя для 8 МБ.
+- Сторожевые таймеры: `CONFIG_ESP_TASK_WDT_PANIC=y`, таймаут 1 с, задача реле подписана; `CONFIG_ESP_INT_WDT=y`, сторожевой таймер RTC настроен и обслуживается явно. Импульс через RMT целиком помещается в память канала RMT, без подкачки из прерывания и без DMA, иначе зависшие прерывания могут растянуть импульс. Путь паники ограничен: без записи core dump во flash, журнал паники короткий, так что сброс наступает не позже 1,5 с от начала импульса. Вывод реле настраивается только в `relay_out_init`. Разметка: на C6 копия `../toggle-gate/firmware/partitions.csv`, на S3 своя для 8 МБ.
 
 - [ ] **Step 1:** `idf.py set-target esp32s3 build` и `idf.py set-target esp32c6 build` с `SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.sim"` — обе сборки проходят без предупреждений.
 - [ ] **Step 2:** Прошить S3 со `sdkconfig.sim`. Логическим анализатором или осциллографом на D1: при подаче питания, кнопке RESET и прошивке по USB нет ни одного высокого уровня длиннее 1 мс. Команда `open` в консоли даёт высокий уровень 500 ± 10 мс. Результат в `docs/bringup-log.md`. Если анализатора и осциллографа нет, эта проверка переносится в Task 9 Step 4: там каждое замыкание печатает имитатор.
-- [ ] **Step 3:** Отладочная команда консоли `hang` (только в `GATE_SIM`) зависает с включённым реле: перезагрузка не позже 2 с, в журнале причина task watchdog.
+- [ ] **Step 3:** Отладочная команда консоли `hang` (только в `GATE_SIM`) зависает с включённым реле: перезагрузка не позже 1,5 с от начала импульса, в журнале причина task watchdog.
 - [ ] **Step 4: Коммит** `feat: add device firmware without Matter for S3 and C6`.
 
 ### Task 7: Wokwi
