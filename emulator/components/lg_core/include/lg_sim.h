@@ -40,7 +40,8 @@ typedef enum {
 typedef enum {
     LG_HOMING_SAME,     /* a normal travel to the end */
     LG_HOMING_SLOW,     /* the whole travel at LG_HOMING_SLOW_FACTOR times the travel time */
-    LG_HOMING_SHIFTED,  /* stops short of the end by twice that end's reed zone, so that reed stays open */
+    LG_HOMING_SHIFTED,  /* stops short of the end by twice that end's reed zone, so that reed stays open;
+                           a leaf already past that point stands where it is */
 } lg_homing_t;
 
 /* What the next SBS pulse does after an obstacle stopped the opening. */

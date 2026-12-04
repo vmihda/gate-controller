@@ -764,6 +764,99 @@ static void test_each_unknown_variant_changes_behaviour_as_named(void)
     check_delay_before_reverse_variants();
 }
 
+// Runs one SBS step and the travel it starts for 40 s, tick by tick. Counts ticks where the leaf moved
+// against dir (+1 opening, -1 closing) or by more than the fastest speed allows in one tick.
+static unsigned travel_violations(rig_t *r, int dir)
+{
+    unsigned violations = 0u;
+    int32_t prev = pos(r);
+    lg_sim_set_sbs(&r->s, true, r->now);
+    for (unsigned i = 0u; i < 4000u; i++) {
+        if (i == PULSE_MS / STEP_MS) {
+            lg_sim_set_sbs(&r->s, false, r->now);
+        }
+        run_ms(r, STEP_MS);
+        const int32_t delta = pos(r) - prev;
+        // 10 ms at the cruise speed of a 10 s travel with a 100 permille soft stop is 1.1 permille; +1 rounding.
+        if (delta * dir < 0 || delta > 2 || delta < -2) {
+            violations++;
+        }
+        prev = pos(r);
+    }
+    if (lg_sim_moving(&r->s)) {
+        violations++;
+    }
+    return violations;
+}
+
+static void test_leaf_never_moves_backwards_or_jumps_after_power_up(void)
+{
+    const lg_homing_t homings[3] = {LG_HOMING_SAME, LG_HOMING_SLOW, LG_HOMING_SHIFTED};
+    const lg_power_up_t power_ups[2] = {LG_POWER_UP_OPENS, LG_POWER_UP_CLOSES};
+    const uint32_t delays[2] = {0u, 2000u};
+    const int32_t starts[7] = {0, 10, 40, 500, 960, 990, 1000};
+    for (unsigned h = 0u; h < 3u; h++) {
+        for (unsigned p = 0u; p < 2u; p++) {
+            for (unsigned d = 0u; d < 2u; d++) {
+                for (unsigned k = 0u; k < 7u; k++) {
+                    lg_sim_config_t c = test_config();
+                    c.soft_stop_permille = 100u;
+                    c.homing = homings[h];
+                    c.power_up = power_ups[p];
+                    c.delay_ms = delays[d];
+                    rig_t r;
+                    rig_start(&r, &c, starts[k]);
+                    lg_sim_set_power(&r.s, false, r.now);
+                    lg_sim_set_power(&r.s, true, r.now);
+                    const int dir = power_ups[p] == LG_POWER_UP_OPENS ? 1 : -1;
+                    // The first travel after power-up, then the next step, which goes the other way.
+                    const unsigned first = travel_violations(&r, dir);
+                    const unsigned second = travel_violations(&r, -dir);
+                    if (first != 0u || second != 0u) {
+                        printf("  homing %u power_up %u delay %u start %d: %u, %u violations\n", h, p,
+                               (unsigned)delays[d], (int)starts[k], first, second);
+                    }
+                    CHECK(first == 0u);
+                    CHECK(second == 0u);
+                }
+            }
+        }
+    }
+}
+
+static void test_shifted_homing_from_past_the_stop_point_stands(void)
+{
+    lg_sim_config_t c = test_config();
+    c.homing = LG_HOMING_SHIFTED;
+    c.delay_ms = 0u;
+    rig_t r;
+    // Open end, power blink, OPENS: the shifted stop (960) lies behind the leaf; it stays open.
+    rig_start(&r, &c, 1000);
+    lg_sim_set_power(&r.s, false, r.now);
+    lg_sim_set_power(&r.s, true, r.now);
+    press(&r);
+    CHECK(pos(&r) == 1000);
+    CHECK(lg_sim_reed_open(&r.s));
+    CHECK(!lg_sim_moving(&r.s));
+    run_to(&r, 10000);
+    CHECK(pos(&r) == 1000);
+    press(&r);  // the travel counted as done: the next step closes
+    run_to(&r, 11000);
+    CHECK(pos(&r) < 1000);
+
+    // Near the closed end, CLOSES: the shifted stop (40) lies behind the leaf at 10; it stays there.
+    c.power_up = LG_POWER_UP_CLOSES;
+    rig_start(&r, &c, 10);
+    lg_sim_set_power(&r.s, false, r.now);
+    lg_sim_set_power(&r.s, true, r.now);
+    press(&r);
+    CHECK(pos(&r) == 10);
+    CHECK(lg_sim_reed_closed(&r.s));
+    CHECK(!lg_sim_moving(&r.s));
+    run_to(&r, 10000);
+    CHECK(pos(&r) == 10);
+}
+
 static void test_events_bring_the_model_up_to_their_time(void)
 {
     // An event between ticks first advances the leaf to its own time.
@@ -799,6 +892,8 @@ int main(void)
         RUN_TEST(test_oracle_counts_pulses_into_a_moving_drive);
         RUN_TEST(test_each_unknown_variant_changes_behaviour_as_named);
         RUN_TEST(test_events_bring_the_model_up_to_their_time);
+        RUN_TEST(test_leaf_never_moves_backwards_or_jumps_after_power_up);
+        RUN_TEST(test_shifted_homing_from_past_the_stop_point_stands);
     }
     return MINITEST_RESULT();
 }

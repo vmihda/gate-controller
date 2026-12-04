@@ -150,6 +150,11 @@ static void start_motor(lg_sim_t *s)
         const int32_t shift_um = 2 * zone * PERMILLE_UM;
         s->target_um = s->opening ? LG_SIM_TRAVEL_UM - shift_um : shift_um;
     }
+    /* A stop point behind the leaf (a shifted one, the leaf already past it) is never reached by moving
+     * backwards: the travel ends where the leaf stands. */
+    if (s->opening ? s->target_um < s->pos_um : s->target_um > s->pos_um) {
+        s->target_um = s->pos_um;
+    }
     s->budget = 0u;
     enter(s, LG_PHASE_MOVING);
 }
