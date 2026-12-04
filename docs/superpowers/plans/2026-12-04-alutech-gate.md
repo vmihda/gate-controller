@@ -44,7 +44,7 @@
 | Страница устройства: HTML, JavaScript, вид на телефоне установщика | `modern-javascript-patterns`, `responsive-design`, `ui-ux-pro-max`, `frontend-design` |
 | Пароль, заголовок запроса, разбор запросов, страница целиком | `security-best-practices` |
 | HTTP-запросы страницы и их ответы как контракт (`/api/*`), описание в документах | `documenting-contracts`, `technical-writing` |
-| Модель корпуса на CadQuery и её тесты на pytest | `python-testing-patterns`, `python-anti-patterns`, `cad` (только проверка на печать: `cad model dfm --process printing --technology fdm --build-volume 180x180x180` по экспорту STEP нашей модели; сама модель остаётся на CadQuery) |
+| Модель корпуса на build123d и её тесты на pytest | `cad` (модель, просмотрщик, проверка на печать `cad model dfm --process printing --technology fdm --build-volume 180x180x180`), `enclosure-designer` (список проверок: замеры, зазоры, вводы, вентиляция, защита от влаги), `python-testing-patterns`, `python-anti-patterns` |
 | Скрипты на Python (`gzip_file.py`, проверка образа) | `python-anti-patterns` |
 | Раскладка платы устройства на монтажной плате, порядок пайки, проверка мультиметром до включения | `esp32-firmware-engineer` (подключение платы), `technical-writing`, `humanize` (ru); до начала `find-skills` по разводке монтажных плат |
 | Документы для владельца, хозяина ворот и установщика: `docs/site-check.md`, `docs/install.md`, `docs/home-check.md`, `docs/wiring.md`, `README.md`, `docs/bringup-log.md`, `enclosure/dimensions.md` | `technical-writing`, `reviewing-technical-prose`, последним `humanize` (ru) |
