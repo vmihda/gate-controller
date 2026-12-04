@@ -1,4 +1,4 @@
-# Host tests for gate_core. They build without ESP-IDF.
+# Host tests for gate_core and lg_core. They build without ESP-IDF.
 cmake_minimum_required(VERSION 3.16)
 project(gate_core_host_tests C)
 
@@ -13,10 +13,11 @@ enable_testing()
 set(GATE_CORE_DIR ${CMAKE_CURRENT_SOURCE_DIR}/../components/gate_core)
 set(EMU_MAIN_DIR ${CMAKE_CURRENT_SOURCE_DIR}/../../emulator/main)
 set(SHARED_INCLUDE_DIR ${CMAKE_CURRENT_SOURCE_DIR}/../../shared/include)
+set(LG_CORE_DIR ${CMAKE_CURRENT_SOURCE_DIR}/../../emulator/components/lg_core)
 
 function(add_host_test name)
     add_executable(${name} ${name}.c ${ARGN})
-    target_include_directories(${name} PRIVATE ${GATE_CORE_DIR}/include ${SHARED_INCLUDE_DIR} ${EMU_MAIN_DIR} ${CMAKE_CURRENT_SOURCE_DIR})
+    target_include_directories(${name} PRIVATE ${GATE_CORE_DIR}/include ${LG_CORE_DIR}/include ${SHARED_INCLUDE_DIR} ${EMU_MAIN_DIR} ${CMAKE_CURRENT_SOURCE_DIR})
     target_link_libraries(${name} PRIVATE m)
     add_test(NAME ${name} COMMAND ${name})
 endfunction()
@@ -33,3 +34,4 @@ add_host_test(test_gate_view ${GATE_CORE_DIR}/gate_view.c)
 add_host_test(test_emu_logic ${EMU_MAIN_DIR}/emu_logic.c)
 add_host_test(test_event_log ${GATE_CORE_DIR}/event_log.c)
 add_host_test(test_web_json ${GATE_CORE_DIR}/web_json.c ${GATE_CORE_DIR}/gate_view.c ${GATE_CORE_DIR}/gate_status.c ${GATE_CORE_DIR}/gate_controller.c ${GATE_CORE_DIR}/door_model.c ${GATE_CORE_DIR}/gate_settings.c)
+add_host_test(test_lg_sim ${LG_CORE_DIR}/lg_sim.c)

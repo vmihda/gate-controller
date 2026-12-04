@@ -23,6 +23,9 @@ endif()
 
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 
+# lg_core: the Alutech LG-800 drive model, used by the GATE_DEMO build.
+set(EXTRA_COMPONENT_DIRS "${CMAKE_CURRENT_LIST_DIR}/../emulator/components")
+
 if(GATE_WITH_MATTER)
     if(NOT DEFINED ENV{ESP_MATTER_PATH})
         message(FATAL_ERROR "Please set ESP_MATTER_PATH to the path of esp-matter repo")
