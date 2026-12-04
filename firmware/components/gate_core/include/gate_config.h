@@ -2,6 +2,8 @@
 #ifndef GATE_CONFIG_H
 #define GATE_CONFIG_H
 
+#include "door_timing.h"
+
 /* Period of the controller step (the gate task loop). */
 #define GATE_STEP_MS 10u
 
