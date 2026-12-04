@@ -3,6 +3,7 @@ set(srcs
     "boot_button.cpp"
     "event_store.cpp"
     "gate_task.cpp"
+    "settings_store.cpp"
     "status_led.cpp"
 )
 
@@ -25,7 +26,7 @@ endif()
 # project CMakeLists.txt instead of a Kconfig option.
 idf_build_get_property(gate_with_matter GATE_WITH_MATTER)
 if(gate_with_matter)
-    list(APPEND requires esp_matter esp_wifi lg_core)
+    list(APPEND requires esp_matter esp_netif esp_wifi lg_core)
 endif()
 
 idf_component_register(

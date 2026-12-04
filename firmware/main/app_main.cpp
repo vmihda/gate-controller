@@ -8,13 +8,18 @@
 #include <freertos/task.h>
 #include <nvs_flash.h>
 #include <sdkconfig.h>
+#if !CONFIG_GATE_SIM
+#include <esp_netif.h>
+#endif
 
 #include "board_config.h"
 #include "boot_button.h"
+#include "event_store.h"
 #include "gate_settings.h"
 #include "gate_task.h"
 #include "reed_in.h"
 #include "relay_out.h"
+#include "settings_store.h"
 #include "status_led.h"
 
 #if CONFIG_GATE_SIM
@@ -66,6 +71,17 @@ void select_antenna()
 #endif
 }
 
+#if !CONFIG_GATE_SIM
+// The name of this device in the home network (the DHCP host name). A failure leaves the default name.
+void apply_device_name()
+{
+    esp_netif_t *netif = esp_netif_get_handle_from_ifkey("WIFI_STA_DEF");
+    if (netif == nullptr || esp_netif_set_hostname(netif, CONFIG_GATE_DEVICE_NAME) != ESP_OK) {
+        ESP_LOGW(TAG, "could not set the network name");
+    }
+}
+#endif
+
 // After a fault reset the reason is logged, for the hang check (spec: reset by the task watchdog).
 void log_reset_reason()
 {
@@ -115,21 +131,21 @@ extern "C" void app_main()
     ESP_ERROR_CHECK(relay_out_init());
     log_reset_reason();
     ESP_ERROR_CHECK(init_nvs());  // after relay_out_init: D1 is already driven low
+    // The start goes into the log before settings_store_init may add EVENT_SETTINGS_DEFAULTED.
+    event_store_add(EVENT_BOOT, static_cast<int32_t>(esp_reset_reason()));
+    ESP_ERROR_CHECK(settings_store_init());
     select_antenna();
 
     ESP_ERROR_CHECK(reed_in_init());
     gate_settings_t settings{};
-#if CONFIG_GATE_DEMO
-    gate_settings_demo_defaults(&settings);  // the same values the model of demo_gate starts with
-#else
-    gate_settings_defaults(&settings);
-#endif
+    settings_store_get(&settings);
 #if CONFIG_GATE_SIM
     ESP_ERROR_CHECK(gate_task_start(sim_console_report, settings));
     status_led_set_network(true, true);
 #else
     // Matter first, so the gate task's first status already has the endpoint to go to.
     ESP_ERROR_CHECK(matter_app_start(gate_task_command));
+    apply_device_name();
     ESP_ERROR_CHECK(gate_task_start(matter_app_publish, settings));
 #endif
     ESP_ERROR_CHECK(status_led_start());

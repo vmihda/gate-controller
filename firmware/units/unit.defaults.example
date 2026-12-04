@@ -13,3 +13,9 @@ CONFIG_GATE_SETUP_DISCRIMINATOR=0
 # only when an antenna is plugged into the U.FL connector, which is fitted when the site check measures
 # Wi-Fi worse than -70 dBm.
 # CONFIG_GATE_EXTERNAL_ANTENNA=y
+#
+# Device page: its password; the page stays off while it is empty. The device name
+# is the host name of the unit in the home network, 1 to 63 letters, digits and hyphens; leaving it out gives
+# "gate".
+CONFIG_GATE_WEB_PASSWORD=""
+CONFIG_GATE_DEVICE_NAME="gate"

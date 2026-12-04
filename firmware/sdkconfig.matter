@@ -16,7 +16,8 @@ CONFIG_LWIP_IPV6_NUM_ADDRESSES=6
 CONFIG_LWIP_HOOK_IP6_ROUTE_DEFAULT=y
 CONFIG_LWIP_HOOK_ND6_GET_GW_DEFAULT=y
 
-# No firmware update over the network in this version (spec, "Вне рамок этапа 1")
+# No firmware update over the network in this version: the firmware goes on only over USB (spec
+# 2026-12-02-alutech-gate-design.md, section "Вне рамок")
 CONFIG_ENABLE_OTA_REQUESTOR=n
 
 # Test VID 0xFFF1, PID 0x8000 and the test DAC are the defaults of DEVICE_VENDOR_ID, DEVICE_PRODUCT_ID and

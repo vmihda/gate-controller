@@ -8,6 +8,9 @@
 
 #include "event_log.h"
 
+// The data of the events app_main and the settings store write: EVENT_BOOT esp_reset_reason(),
+// EVENT_SETTINGS_DEFAULTED 0.
+//
 // The data of the events the gate task writes:
 //   EVENT_REED_CLOSED, EVENT_REED_OPEN  the new filtered level of that reed: 1 magnet near (closed), 0 away;
 //                                       also the first known level after the start

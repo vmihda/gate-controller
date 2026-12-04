@@ -60,4 +60,17 @@ menu "Gate controller"
             low and the select pin high. Set it only in units/<unit>.defaults of a unit with an antenna on
             the U.FL connector, which is fitted when the site check measures Wi-Fi worse than -70 dBm.
 
+    config GATE_WEB_PASSWORD
+        string "Password of the device page"
+        default ""
+        help
+            Set in the settings file of this unit, firmware/units/<unit>.defaults (template:
+            units/unit.defaults.example). Empty means the device page is off.
+
+    config GATE_DEVICE_NAME
+        string "Name of the device in the home network"
+        default "gate"
+        help
+            The DHCP host name of the Wi-Fi station, set after Matter starts.
+
 endmenu
