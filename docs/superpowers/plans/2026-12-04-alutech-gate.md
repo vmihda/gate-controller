@@ -41,18 +41,21 @@
 | Прошивка ESP32: ESP-IDF, Matter, FreeRTOS, GPIO, RMT, сторожевые таймеры, NVS, HTTP-сервер, прошивка по USB, размер образа и память | `esp32-firmware-engineer` и его справочники по теме |
 | Код на C и C++: `gate_core`, `lg_core`, `firmware/main`, `emulator/main`, тесты на компьютере | `cpp-coding-standards`, `modern-cpp` |
 | Замкнутый контур, случайные сценарии с инвариантами, стенд и его сценарии | `robotics-testing` |
-| Страница устройства: HTML, JavaScript, вид на телефоне установщика | `modern-javascript-patterns`, `responsive-design` |
+| Страница устройства: HTML, JavaScript, вид на телефоне установщика | `modern-javascript-patterns`, `responsive-design`, `ui-ux-pro-max`, `frontend-design` |
 | Пароль, заголовок запроса, разбор запросов, страница целиком | `security-best-practices` |
+| HTTP-запросы страницы и их ответы как контракт (`/api/*`), описание в документах | `documenting-contracts`, `technical-writing` |
 | Модель корпуса на CadQuery и её тесты на pytest | `python-testing-patterns`, `python-anti-patterns` |
 | Скрипты на Python (`gzip_file.py`, проверка образа) | `python-anti-patterns` |
 | Раскладка платы устройства на монтажной плате, порядок пайки, проверка мультиметром до включения | `esp32-firmware-engineer` (подключение платы), `technical-writing`, `humanize` (ru); до начала `find-skills` по разводке монтажных плат |
 | Документы для владельца, хозяина ворот и установщика: `docs/site-check.md`, `docs/install.md`, `docs/home-check.md`, `docs/wiring.md`, `README.md`, `docs/bringup-log.md`, `enclosure/dimensions.md` | `technical-writing`, `reviewing-technical-prose`, последним `humanize` (ru) |
 | Ошибки и падения | `superpowers:systematic-debugging` |
-| Задача готова, до ревью | `simplify` на изменённом коде, затем `superpowers:verification-before-completion` |
+| Задача готова, до ревью | `superpowers:verification-before-completion`; `simplify` запускает контроллер на изменениях ветки перед финальным ревью (навык запускает агентов, исполнителям это запрещено) |
 | Завершённая задача и вся ветка | `superpowers:requesting-code-review`, `code-review`; независимая проверка `second-opinion` через Codex только на чтение, сначала `codex-review.sh --base` без подсказок |
 | Ответ на замечания ревью | `superpowers:receiving-code-review` |
 | Завершение ветки | `superpowers:finishing-a-development-branch` |
 | Работа, для которой нет подходящего навыка | `find-skills` до начала |
+
+Навыков для пайки и раскладки монтажных плат в реестре навыков нет (поиск `npx skills find`, 2026-12-04): Task 20 опирается на руководства производителей и проверенные гайды и записывает источники. Для корпуса (Task 23) в реестре есть `earthtojake/text-to-cad@dfm` (проверка технологичности для 3D-печати, 3,1 тыс. установок); ставится только с согласия владельца.
 
 ## Review Focus
 
