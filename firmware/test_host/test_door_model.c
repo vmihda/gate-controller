@@ -301,6 +301,160 @@ static void test_both_reeds_for_fault_ms_is_fault(void)
     CHECK(tick(&m, 1000).state == GATE_STATE_FAULT);
 }
 
+// Settled on the given end reed at 3000, our pulse at 4000.
+static void pulse_from_settled_end(door_model_t *m, bool closed_end)
+{
+    start(m, closed_end, !closed_end);
+    (void)tick(m, 3000);
+    door_model_on_pulse(m, at(4000));
+}
+
+static void test_short_both_during_the_delay_keeps_our_pulse(void)
+{
+    // Our pulse from CLOSED, then the open reed reads closed for 500 ms inside the pre-movement delay.
+    door_model_t m;
+    pulse_from_settled_end(&m, true);
+    reeds(&m, 6000, true, true);
+    door_snapshot_t d = door_model_snapshot(&m);
+    CHECK(d.state == GATE_STATE_MOVING);
+    CHECK(!door_snapshot_at_rest(&d));
+
+    reeds(&m, 6500, true, false);
+    d = door_model_snapshot(&m);
+    CHECK(d.state == GATE_STATE_OPENING);
+    CHECK(d.awaiting_departure);
+    CHECK(!d.settled);
+    CHECK(d.window_end_ms == at(4000u + 13500u + 97000u));
+    d = tick(&m, 9500);
+    CHECK(d.state == GATE_STATE_OPENING);
+    CHECK(d.awaiting_departure);
+    CHECK(!door_snapshot_at_rest(&d));
+
+    // The door leaves the reed later in the confirmation time: that is the departure of our pulse.
+    reeds(&m, 12000, false, false);
+    d = door_model_snapshot(&m);
+    CHECK(d.state == GATE_STATE_OPENING);
+    CHECK(!d.awaiting_departure);
+    CHECK(d.departures == 1u);
+    CHECK(d.depart_ms == 8000u);
+    CHECK(d.window_end_ms == at(12000u + 97000u));
+
+    // No departure: back to CLOSED at the end of the confirmation time, the settle time from 6500.
+    pulse_from_settled_end(&m, true);
+    reeds(&m, 6000, true, true);
+    reeds(&m, 6500, true, false);
+    d = tick(&m, 17500);
+    CHECK(d.state == GATE_STATE_CLOSED);
+    CHECK(!d.awaiting_departure);
+    CHECK(d.settled);
+    CHECK(d.departures == 0u);
+
+    // Back on the reed 2900 ms before the confirmation time ends: the settle time counts from 14600.
+    pulse_from_settled_end(&m, true);
+    reeds(&m, 14000, true, true);
+    reeds(&m, 14600, true, false);
+    d = tick(&m, 17500);
+    CHECK(d.state == GATE_STATE_CLOSED);
+    CHECK(!d.settled);
+    CHECK(tick(&m, 17600).settled);
+
+    // The same from OPEN.
+    pulse_from_settled_end(&m, false);
+    reeds(&m, 6000, true, true);
+    reeds(&m, 6500, false, true);
+    d = tick(&m, 9500);
+    CHECK(d.state == GATE_STATE_CLOSING);
+    CHECK(d.awaiting_departure);
+    CHECK(!d.settled);
+    CHECK(tick(&m, 17500).state == GATE_STATE_OPEN);
+}
+
+static void test_short_both_ending_after_the_confirmation_time(void)
+{
+    // Both closed from 17000 to 17900; the confirmation time of the pulse at 4000 ends at 17500.
+    door_model_t m;
+    pulse_from_settled_end(&m, true);
+    reeds(&m, 17000, true, true);
+    CHECK(tick(&m, 17500).state == GATE_STATE_MOVING);
+    reeds(&m, 17900, true, false);
+    door_snapshot_t d = door_model_snapshot(&m);
+    CHECK(d.state == GATE_STATE_CLOSED);
+    CHECK(!d.awaiting_departure);
+    CHECK(!d.settled);
+    CHECK(d.departures == 0u);
+    CHECK(!tick(&m, 20890).settled);
+    CHECK(tick(&m, 20900).settled);
+
+    // Leaving the reed after that is not the departure of our pulse: by the levels, MOVING from 17900.
+    pulse_from_settled_end(&m, true);
+    reeds(&m, 17000, true, true);
+    reeds(&m, 17900, false, false);
+    d = door_model_snapshot(&m);
+    CHECK(d.state == GATE_STATE_MOVING);
+    CHECK(!d.awaiting_departure);
+    CHECK(d.departures == 0u);
+    CHECK(d.depart_ms == 0u);
+    CHECK(d.window_end_ms == at(17900u + 97000u));
+}
+
+static void test_short_both_then_leaving_the_reed_is_our_departure(void)
+{
+    door_model_t m;
+    pulse_from_settled_end(&m, true);
+    reeds(&m, 6000, true, true);
+    reeds(&m, 6500, false, false);
+    door_snapshot_t d = door_model_snapshot(&m);
+    CHECK(d.state == GATE_STATE_OPENING);
+    CHECK(!d.awaiting_departure);
+    CHECK(d.departures == 1u);
+    CHECK(d.depart_ms == 2500u);
+    CHECK(d.window_end_ms == at(6500u + 97000u));
+
+    // Both closed until the fault time ends the wait for the departure.
+    pulse_from_settled_end(&m, true);
+    reeds(&m, 6000, true, true);
+    d = tick(&m, 7000);
+    CHECK(d.state == GATE_STATE_FAULT);
+    CHECK(!d.awaiting_departure);
+}
+
+static void test_pulse_ignored_while_both_reeds_closed(void)
+{
+    door_model_t m;
+    start(&m, true, false);
+    (void)tick(&m, 3000);
+    reeds(&m, 4000, true, true);
+    door_model_on_pulse(&m, at(4100));
+    door_snapshot_t d = door_model_snapshot(&m);
+    CHECK(d.state == GATE_STATE_MOVING);
+    CHECK(!d.awaiting_departure);
+
+    reeds(&m, 4500, true, false);
+    d = door_model_snapshot(&m);
+    CHECK(d.state == GATE_STATE_CLOSED);
+    CHECK(!d.awaiting_departure);
+}
+
+static void test_second_pulse_restarts_the_confirmation_time(void)
+{
+    door_model_t m;
+    pulse_from_settled_end(&m, true);
+    door_model_on_pulse(&m, at(10000));
+    door_snapshot_t d = door_model_snapshot(&m);
+    CHECK(d.state == GATE_STATE_OPENING);
+    CHECK(d.awaiting_departure);
+    CHECK(d.window_end_ms == at(10000u + 13500u + 97000u));
+    CHECK(tick(&m, 17500).state == GATE_STATE_OPENING);
+    CHECK(tick(&m, 23490).state == GATE_STATE_OPENING);
+    CHECK(tick(&m, 23500).state == GATE_STATE_CLOSED);
+
+    // The departure time counts from the latest pulse.
+    pulse_from_settled_end(&m, true);
+    door_model_on_pulse(&m, at(10000));
+    reeds(&m, 12000, false, false);
+    CHECK(door_model_snapshot(&m).depart_ms == 2000u);
+}
+
 static void test_fault_clears_by_levels_without_unknown(void)
 {
     door_model_t m;
@@ -444,6 +598,11 @@ int main(void)
         RUN_TEST(test_start_between_reeds_is_moving_then_partial);
         RUN_TEST(test_both_reeds_shorter_than_fault_is_moving);
         RUN_TEST(test_both_reeds_for_fault_ms_is_fault);
+        RUN_TEST(test_short_both_during_the_delay_keeps_our_pulse);
+        RUN_TEST(test_short_both_ending_after_the_confirmation_time);
+        RUN_TEST(test_short_both_then_leaving_the_reed_is_our_departure);
+        RUN_TEST(test_pulse_ignored_while_both_reeds_closed);
+        RUN_TEST(test_second_pulse_restarts_the_confirmation_time);
         RUN_TEST(test_fault_clears_by_levels_without_unknown);
         RUN_TEST(test_fault_clears_only_when_one_reed_stays_open);
         RUN_TEST(test_window_follows_settings);

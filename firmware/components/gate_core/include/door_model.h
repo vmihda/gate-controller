@@ -50,6 +50,7 @@ typedef struct door_model {
     uint32_t end_since_ms;     /* CLOSED or OPEN: start of the settle time */
     uint32_t window_start_ms;  /* OPENING, CLOSING, MOVING: start of the travel window */
     uint32_t window_ms;        /* its length, from the settings at its start */
+    door_reeds_t pulse_from;   /* awaiting a departure: the end reed our pulse was given on */
     uint32_t pulse_ms;         /* awaiting a departure: start of our pulse */
     uint32_t confirm_ms;       /* its confirmation time, from the settings at the pulse */
     uint32_t both_since_ms;    /* both reeds closed since; valid while reeds == DOOR_REEDS_BOTH */
@@ -62,7 +63,8 @@ void door_model_init(door_model_t *m, const gate_settings_t *s, uint32_t now_ms)
 void door_model_on_reeds(door_model_t *m, bool closed_active, bool open_active, uint32_t now_ms);
 /* A pulse relay_out accepted. From CLOSED or OPEN: OPENING or CLOSING, awaiting the departure for the
  * confirmation time. Between the reeds: MOVING with a window from the pulse. Ignored in UNKNOWN, FAULT
- * and while both reeds are closed. */
+ * and while both reeds are closed. A short both-closed reading keeps the wait for the departure: back on
+ * the reed of the pulse it is OPENING or CLOSING again, and that reed opening is the departure. */
 void door_model_on_pulse(door_model_t *m, uint32_t now_ms);
 /* Applies from the next motion; a running window or confirmation time keeps its length. */
 void door_model_set_settings(door_model_t *m, const gate_settings_t *s);

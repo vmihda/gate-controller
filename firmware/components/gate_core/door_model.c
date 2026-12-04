@@ -49,9 +49,22 @@ static void enter_end(door_model_t *m, door_reeds_t end, uint32_t now_ms)
     m->end_since_ms = now_ms;
 }
 
-/* The state by the levels alone, with no travel behind it: the first levels, both reeds closed, and
- * leaving both reeds or FAULT. Between the reeds the door may be moving, so MOVING with a window from
- * now; both reeds closed are MOVING too, until the fault time. */
+/* Both reeds closed: MOVING until the fault time. A pulse awaiting its departure keeps waiting, with
+ * its window end; otherwise the window starts now. */
+static void enter_both(door_model_t *m, uint32_t now_ms)
+{
+    m->out.settled = false;
+    m->left = DOOR_REEDS_NONE;
+    m->both_since_ms = now_ms;
+    if (m->out.awaiting_departure) {
+        m->out.state = GATE_STATE_MOVING;
+    } else {
+        start_window(m, GATE_STATE_MOVING, now_ms);
+    }
+}
+
+/* The state by the levels alone, with no travel behind it: the first levels, and leaving both reeds or
+ * FAULT. Between the reeds the door may be moving, so MOVING with a window from now. */
 static void enter_by_levels(door_model_t *m, uint32_t now_ms)
 {
     m->out.awaiting_departure = false;
@@ -59,11 +72,10 @@ static void enter_by_levels(door_model_t *m, uint32_t now_ms)
     m->left = DOOR_REEDS_NONE;
     if (is_end(m->reeds)) {
         enter_end(m, m->reeds, now_ms);
-        return;
-    }
-    start_window(m, GATE_STATE_MOVING, now_ms);
-    if (m->reeds == DOOR_REEDS_BOTH) {
-        m->both_since_ms = now_ms;
+    } else if (m->reeds == DOOR_REEDS_BOTH) {
+        enter_both(m, now_ms);
+    } else {
+        start_window(m, GATE_STATE_MOVING, now_ms);
     }
 }
 
@@ -96,6 +108,29 @@ static void arrive(door_model_t *m, door_reeds_t end, uint32_t now_ms)
     enter_end(m, end, now_ms);
 }
 
+/* Both reeds closed for less than DOOR_FAULT_MS while our pulse awaits its departure. Past the
+ * confirmation time the reed was held too long for the pulse: by the levels. Still on the reed of the
+ * pulse: the wait goes on, and the settle time counts from now. That reed open: the departure, then the
+ * state by the levels. */
+static void leave_both_awaiting(door_model_t *m, uint32_t now_ms)
+{
+    if (elapsed(now_ms, m->pulse_ms) >= m->confirm_ms) {
+        enter_by_levels(m, now_ms);
+        return;
+    }
+    if (m->reeds == m->pulse_from) {
+        m->out.state = m->pulse_from == DOOR_REEDS_CLOSED ? GATE_STATE_OPENING : GATE_STATE_CLOSING;
+        m->end_since_ms = now_ms;
+        return;
+    }
+    depart(m, m->pulse_from, now_ms);
+    if (is_end(m->reeds)) {
+        /* On the opposite reed at once: by the levels, not a measured travel. */
+        m->left = DOOR_REEDS_NONE;
+        enter_end(m, m->reeds, now_ms);
+    }
+}
+
 /* FAULT ends when at least one reed has stayed open for DOOR_FAULT_MS. */
 static bool fault_cleared(const door_model_t *m, uint32_t now_ms)
 {
@@ -109,10 +144,12 @@ static void run_motion_limits(door_model_t *m, uint32_t now_ms)
     if (m->reeds == DOOR_REEDS_BOTH) {
         if (elapsed(now_ms, m->both_since_ms) >= DOOR_FAULT_MS) {
             m->out.state = GATE_STATE_FAULT;
+            m->out.awaiting_departure = false;
         }
     } else if (m->out.awaiting_departure) {
         if (elapsed(now_ms, m->pulse_ms) >= m->confirm_ms) {
-            /* The reed was held all along, so the settle time runs on from before the pulse. */
+            /* The reed was held all along: the settle time runs on from before the pulse, or from the end
+             * of a short both-closed reading. */
             m->out.awaiting_departure = false;
             m->out.state = m->reeds == DOOR_REEDS_CLOSED ? GATE_STATE_CLOSED : GATE_STATE_OPEN;
             m->out.settled = elapsed(now_ms, m->end_since_ms) >= DOOR_END_SETTLE_MS;
@@ -168,8 +205,12 @@ void door_model_on_reeds(door_model_t *m, bool closed_active, bool open_active, 
     if (first) {
         enter_by_levels(m, now_ms);
     } else if (m->out.state != GATE_STATE_FAULT && m->reeds != was) {
-        if (m->reeds == DOOR_REEDS_BOTH || was == DOOR_REEDS_BOTH) {
-            /* Both reeds, or leaving them before the fault time: by the levels, the settle time from now. */
+        if (m->reeds == DOOR_REEDS_BOTH) {
+            enter_both(m, now_ms);
+        } else if (was == DOOR_REEDS_BOTH && m->out.awaiting_departure) {
+            leave_both_awaiting(m, now_ms);
+        } else if (was == DOOR_REEDS_BOTH) {
+            /* Leaving both reeds before the fault time: by the levels, the settle time from now. */
             enter_by_levels(m, now_ms);
         } else {
             if (is_end(was)) {
@@ -195,6 +236,7 @@ void door_model_on_pulse(door_model_t *m, uint32_t now_ms)
         m->out.state = m->reeds == DOOR_REEDS_CLOSED ? GATE_STATE_OPENING : GATE_STATE_CLOSING;
         m->out.settled = false;
         m->out.awaiting_departure = true;
+        m->pulse_from = m->reeds;
         m->pulse_ms = now_ms;
         m->confirm_ms = gate_settings_confirm_ms(&m->settings);
         m->out.window_end_ms = now_ms + m->confirm_ms + gate_settings_window_ms(&m->settings);
