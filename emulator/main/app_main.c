@@ -1,6 +1,6 @@
-/* Bench emulator of the LG-800 drive board. A 1 ms task samples PP and the obstacle button and measures the PP
- * closures. The console task reads the counters through emu_model_status() under a mutex; lines the task prints
- * go through a queue to a printer task. */
+/* Bench emulator of the LG-800 drive. A 1 ms task samples SBS and the two buttons, steps the lg_sim model and
+ * drives the two reed outputs from it. The console task reads and changes the model through the emu_model_*
+ * functions under a mutex; lines the task prints go through a queue to a printer task. */
 #include <inttypes.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -31,8 +31,8 @@ typedef struct {
 
 static StaticSemaphore_t s_lock_storage;
 static SemaphoreHandle_t s_lock;
+static lg_sim_t s_sim;             /* guarded by s_lock */
 static emu_glitch_t s_glitch;      /* guarded by s_lock */
-static emu_history_t s_history;    /* guarded by s_lock */
 static uint32_t s_dropped_prints;  /* guarded by s_lock */
 static QueueHandle_t s_print_queue;
 
@@ -44,11 +44,62 @@ static uint32_t now_ms(void)
 void emu_model_status(emu_status_t *out)
 {
     xSemaphoreTake(s_lock, portMAX_DELAY);
-    out->last_closure_ms = s_history.last_closure_ms;
-    out->closures = s_history.closures;
-    out->pp_edges = pp_input_edge_count();
+    const lg_sim_oracle_t oracle = lg_sim_oracle(&s_sim);
+    out->powered = s_sim.phase != LG_PHASE_OFF;
+    out->stop_active = s_sim.stop_active;
+    out->photocell_blocked = s_sim.photocell_blocked;
+    out->moving = lg_sim_moving(&s_sim);
+    out->reed_fault = s_sim.reed_fault;
+    out->position_permille = lg_sim_position_permille(&s_sim);
+    out->reed_closed = lg_sim_reed_closed(&s_sim);
+    out->reed_open = lg_sim_reed_open(&s_sim);
+    out->closures = oracle.closures;
+    out->last_closure_ms = oracle.last_closure_ms;
+    out->longest_closure_ms = oracle.longest_closure_ms;
+    out->closure_over_1500 = oracle.closure_over_1500_seen;
+    out->pulses_while_moving = oracle.pulses_while_moving;
+    out->sbs_edges = sbs_input_edge_count();
     out->glitch_count = emu_glitch_count(&s_glitch);
     out->dropped_prints = s_dropped_prints;
+    xSemaphoreGive(s_lock);
+}
+
+void emu_model_get_config(lg_sim_config_t *out)
+{
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    *out = s_sim.cfg;
+    xSemaphoreGive(s_lock);
+}
+
+bool emu_model_apply_config(const lg_sim_config_t *cfg)
+{
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    const bool allowed = !lg_sim_moving(&s_sim);
+    if (allowed) {
+        s_sim.cfg = *cfg;
+    }
+    xSemaphoreGive(s_lock);
+    return allowed;
+}
+
+void emu_model_set_stop(bool active)
+{
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    lg_sim_set_stop_input(&s_sim, active, now_ms());
+    xSemaphoreGive(s_lock);
+}
+
+void emu_model_set_power(bool on)
+{
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    lg_sim_set_power(&s_sim, on, now_ms());
+    xSemaphoreGive(s_lock);
+}
+
+void emu_model_set_reed_fault(lg_reed_fault_t fault)
+{
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    lg_sim_set_reed_fault(&s_sim, fault);
     xSemaphoreGive(s_lock);
 }
 
@@ -64,10 +115,10 @@ static void print_task(void *arg)
         }
         switch (event.kind) {
         case PRINT_CLOSURE:
-            printf("\npp_closure_ms=%" PRIu32 "\n", event.value_ms);
+            printf("\nsbs_closure_ms=%" PRIu32 "\n", event.value_ms);
             break;
         case PRINT_GLITCH:
-            printf("\npp_glitch_ms=%" PRIu32 "\n", event.value_ms);
+            printf("\nsbs_glitch_ms=%" PRIu32 "\n", event.value_ms);
             break;
         }
     }
@@ -85,9 +136,12 @@ static void post_print(print_kind_t kind, uint32_t value_ms)
 static void model_task(void *arg)
 {
     (void)arg;
-    emu_debounce_t pp;
-    emu_debounce_init(&pp, false);
-    uint32_t closure_start_ms = 0;
+    emu_debounce_t sbs;
+    emu_debounce_t obstacle;
+    emu_debounce_t photocell;
+    emu_debounce_init(&sbs, false);
+    emu_debounce_init(&obstacle, false);
+    emu_debounce_init(&photocell, false);
     uint32_t last_glitch_print_ms = 0;
     bool glitch_printed_once = false;
     TickType_t wake = xTaskGetTickCount();
@@ -96,20 +150,29 @@ static void model_task(void *arg)
         if (xTaskDelayUntil(&wake, 1) != pdTRUE) {
             wake = xTaskGetTickCount();  /* woke late: resync instead of catching up with back-to-back samples */
         }
-        const bool pp_raw = pp_input_contact_closed();
-        const bool pp_changed = emu_debounce_update(&pp, pp_raw);
+        const bool sbs_raw = sbs_input_contact_closed();
+        const bool sbs_changed = emu_debounce_update(&sbs, sbs_raw);
+        const bool obstacle_changed = emu_debounce_update(&obstacle, obstacle_button_pressed());
+        const bool photocell_changed = emu_debounce_update(&photocell, photocell_button_pressed());
 
         xSemaphoreTake(s_lock, portMAX_DELAY);
         const uint32_t now = now_ms();
-        if (pp_changed) {
-            if (emu_debounce_stable(&pp)) {
-                closure_start_ms = now;
-            } else {
-                emu_history_record_closure(&s_history, now - closure_start_ms);
-                post_print(PRINT_CLOSURE, s_history.last_closure_ms);
+        if (sbs_changed) {
+            lg_sim_set_sbs(&s_sim, emu_debounce_stable(&sbs), now);
+            if (!emu_debounce_stable(&sbs)) {
+                post_print(PRINT_CLOSURE, lg_sim_oracle(&s_sim).last_closure_ms);
             }
         }
-        const uint32_t glitch_ms = emu_glitch_update(&s_glitch, pp_raw, emu_debounce_stable(&pp));
+        if (obstacle_changed && emu_debounce_stable(&obstacle)) {
+            lg_sim_obstacle(&s_sim, now);
+        }
+        if (photocell_changed) {
+            lg_sim_set_photocell(&s_sim, emu_debounce_stable(&photocell), now);
+        }
+        lg_sim_tick(&s_sim, now);
+        reed_out_set(lg_sim_reed_closed(&s_sim), lg_sim_reed_open(&s_sim));
+
+        const uint32_t glitch_ms = emu_glitch_update(&s_glitch, sbs_raw, emu_debounce_stable(&sbs));
         if (glitch_ms > 0 &&
             (!glitch_printed_once || now - last_glitch_print_ms >= GLITCH_PRINT_MIN_INTERVAL_MS)) {
             glitch_printed_once = true;
@@ -122,12 +185,15 @@ static void model_task(void *arg)
 
 void app_main(void)
 {
-    pp_input_init();
+    reed_out_init();
+    sbs_input_init();
 
     s_lock = xSemaphoreCreateMutexStatic(&s_lock_storage);
     s_print_queue = xQueueCreate(PRINT_QUEUE_LEN, sizeof(print_event_t));
     emu_glitch_init(&s_glitch);
-    emu_history_init(&s_history);
+    lg_sim_config_t cfg;
+    lg_sim_default_config(&cfg);
+    lg_sim_init(&s_sim, &cfg, 0, now_ms());  /* powered, standing closed */
 
     const bool tasks_ok = s_print_queue != NULL &&
                           xTaskCreate(print_task, "print", PRINT_TASK_STACK, NULL, PRINT_TASK_PRIORITY, NULL) == pdPASS &&
