@@ -30,6 +30,16 @@ namespace {
 
 const char *const TAG = "web_ui";
 
+// The page, gzip-compressed at build time from web_ui_page.html (see CMakeLists.txt).
+extern const char PAGE_GZ_START[] asm("_binary_web_ui_page_html_gz_start");
+extern const char PAGE_GZ_END[] asm("_binary_web_ui_page_html_gz_end");
+
+// The page runs one inline script and style, loads nothing and talks only to its own device. Anything else,
+// such as a script from another origin, is refused by the browser.
+constexpr char page_csp[] =
+    "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; "
+    "img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+
 constexpr bool page_off = sizeof(CONFIG_GATE_WEB_PASSWORD) <= 1;
 constexpr size_t auth_max_bytes = 128;
 // The longest valid form, "open_s=90&close_s=90&delay_s=10", is 31 bytes.
@@ -150,6 +160,21 @@ int receive_some(httpd_req_t *req, char *buffer, size_t capacity)
         }
     }
     return HTTPD_SOCK_ERR_TIMEOUT;
+}
+
+esp_err_t handle_page(httpd_req_t *req)
+{
+    if (!request_allowed(req)) {
+        return ESP_OK;
+    }
+    httpd_resp_set_type(req, "text/html; charset=utf-8");
+    httpd_resp_set_hdr(req, "Content-Encoding", "gzip");
+    httpd_resp_set_hdr(req, "X-Frame-Options", "DENY");
+    httpd_resp_set_hdr(req, "X-Content-Type-Options", "nosniff");
+    httpd_resp_set_hdr(req, "Content-Security-Policy", page_csp);
+    // The page and the JSON keys change together with the firmware: never reuse a stored page.
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    return httpd_resp_send(req, PAGE_GZ_START, PAGE_GZ_END - PAGE_GZ_START);
 }
 
 esp_err_t handle_status(httpd_req_t *req)
@@ -357,7 +382,8 @@ esp_err_t web_ui_start()
     if (err != ESP_OK) {
         return err;
     }
-    const std::array<httpd_uri_t, 5> routes{{
+    const std::array<httpd_uri_t, 6> routes{{
+        {.uri = "/", .method = HTTP_GET, .handler = handle_page, .user_ctx = nullptr},
         {.uri = "/api/status", .method = HTTP_GET, .handler = handle_status, .user_ctx = nullptr},
         {.uri = "/api/settings", .method = HTTP_GET, .handler = handle_settings_get, .user_ctx = nullptr},
         {.uri = "/api/settings", .method = HTTP_POST, .handler = handle_settings_post, .user_ctx = nullptr},

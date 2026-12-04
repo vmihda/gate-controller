@@ -1,0 +1,602 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Контроллер ворот</title><link rel="icon" href="data:,"><style>
+:root{color-scheme:light dark;--bg:#eef3f6;--ink:#15262f;--soft:#4f626d;--line:#c9d5db;--field:#fff;--card:#fff;--err:#a8281d;--errbg:#fbe9e7;--on:#1f7a6b;--onink:#fff}
+@media(prefers-color-scheme:dark){:root{--bg:#0e1a21;--ink:#e5edf1;--soft:#9db0ba;--line:#2c3f4a;--field:#16262f;--card:#13212a;--err:#ff9d94;--errbg:#3a1d1a;--on:#4cc4ae;--onink:#04201a}}
+body.closed{--st:#1b6a5c}body.open{--st:#2b5c9a}body.opening,body.closing,body.moving,body.partial{--st:#7d4e00}body.fault{--st:#a8281d}body.unknown{--st:#55646e}
+*{box-sizing:border-box}[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+header{background:var(--st);color:#fff;padding:max(16px,env(safe-area-inset-top)) 0 24px;transition:background-color .6s}
+.wrap{max-width:960px;margin:auto;padding:0 max(16px,env(safe-area-inset-left)) 0 max(16px,env(safe-area-inset-right))}
+.top{display:flex;justify-content:space-between;gap:12px;font-size:.9375rem;opacity:.92}
+h1{font-size:clamp(1.875rem,8vw,2.75rem);line-height:1.1;margin:24px 0 6px}
+header p{margin:0;min-height:1.5em;font-size:1.0625rem}
+.track{display:grid;grid-template-columns:auto 1fr auto;align-items:center;gap:14px;margin:24px 0 4px;max-width:440px}
+.end{display:flex;flex-direction:column;align-items:center;gap:6px;min-width:64px;font-size:.875rem}
+.lamp{width:22px;height:22px;border-radius:50%;border:3px solid rgba(255,255,255,.6);transition:background-color .3s,border-color .3s}
+.lamp.on{background:#fff;border-color:#fff}
+.rail{position:relative;height:4px;border-radius:2px;background:rgba(255,255,255,.4)}
+.dot{position:absolute;top:50%;left:50%;width:14px;height:14px;margin:-7px 0 0 -7px;border-radius:50%;background:#fff}
+.rail[data-run=none] .dot{display:none}
+.rail[data-run=opening] .dot{animation:to-open 2.4s linear infinite}
+.rail[data-run=closing] .dot{animation:to-open 2.4s linear infinite reverse}
+@keyframes to-open{from{left:0}to{left:100%}}
+main{padding:0 0 max(24px,env(safe-area-inset-bottom));display:flex;flex-direction:column}
+.col-a{display:contents}
+section,details.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:4px 16px;margin-top:16px}
+.col-b{display:contents}.s-reeds{order:1}.s-measure{order:2}.s-log{order:3}details.s-settings{order:4}.s-demo{order:5}.s-device{order:6}
+h2{font-size:1.0625rem;margin:14px 0 4px}
+h3{font-size:.9375rem;margin:14px 0 0;padding-top:12px;border-top:2px solid var(--line)}
+.alert{order:0;margin-top:16px;padding:12px 16px;border-radius:10px;background:var(--errbg);color:var(--err);border:2px solid var(--err)}
+.alert strong{display:block}
+.rows{margin:0 0 8px;display:grid;grid-template-columns:minmax(0,1fr) auto}
+.rows dt,.rows dd{margin:0;padding:9px 0;border-top:1px solid var(--line)}
+.rows>:nth-child(-n+2){border-top:0}
+.rows dt{color:var(--soft);padding-right:16px}.rows dd{text-align:right;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.rows dd.warn{color:var(--err);font-weight:600}
+.note{color:var(--soft);font-size:.875rem;margin:8px 0 12px}
+#log-box{max-height:26rem;overflow:auto;border-top:1px solid var(--line)}
+#log{list-style:none;margin:8px 0 12px;padding:0}
+#log li{display:grid;grid-template-columns:5.25rem minmax(0,1fr);gap:0 12px;padding:8px 0 8px 10px;border-top:1px solid var(--line);border-left:4px solid transparent;font-size:.9375rem}
+#log li:first-child{border-top:0}
+#log li.bad{border-left-color:var(--err)}
+#log li.bad span{color:var(--err);font-weight:600}
+#log li.gap{color:var(--soft);font-style:italic}
+#log time{color:var(--soft);font-variant-numeric:tabular-nums;font-size:.8125rem;padding-top:.125rem}
+details.card{padding:0 16px}
+summary{min-height:52px;display:flex;align-items:center;justify-content:space-between;font-weight:600;font-size:1.0625rem;cursor:pointer;list-style:none}summary::-webkit-details-marker{display:none}
+summary::after{content:"+";font-size:1.5rem;font-weight:400;color:var(--soft)}details[open] summary::after{content:"−"}
+details[open]>summary{border-bottom:1px solid var(--line);margin-bottom:8px}
+.f{display:grid;grid-template-columns:minmax(0,1fr) 104px;align-items:center;gap:2px 12px;padding:10px 0}
+.f input{grid-column:2;grid-row:1;width:100%;min-height:44px;padding:0 10px;font:inherit;text-align:right;color:inherit;background:var(--field);border:1px solid var(--soft);border-radius:8px}
+.f.bad input{border:2px solid var(--err)}
+.f .hint{grid-column:1/-1;color:var(--soft);font-size:.875rem}
+.e{grid-column:1/-1;color:var(--err);font-size:.875rem}
+.actions{display:flex;flex-wrap:wrap;gap:10px;margin:8px 0 4px}
+button{min-height:44px;padding:0 18px;font:inherit;font-weight:600;border-radius:8px;cursor:pointer;background:var(--ink);color:var(--bg);border:1px solid var(--ink)}
+button.alt{background:none;color:var(--ink);border-color:var(--soft)}
+button:disabled{opacity:.45;cursor:default}
+button[aria-pressed=true]{background:var(--on);border-color:var(--on);color:var(--onink)}
+.msg{min-height:1.5em;margin:8px 0 12px}.msg.err{color:var(--err)}
+.demo-row{padding:10px 0;border-top:1px solid var(--line)}.demo-row:first-of-type{border-top:0}
+.demo-row b{display:block;margin-bottom:6px;font-weight:600}
+.demo-row div{display:flex;flex-wrap:wrap;gap:8px}
+main.stale section dd,main.stale .col-b section li{opacity:.55}
+:focus-visible{outline:3px solid var(--ink);outline-offset:2px}
+header :focus-visible{outline-color:#fff}
+@media(min-width:880px){
+main{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:0 24px;align-items:start}
+.alert{grid-column:1/-1}
+.col-a{display:block}.col-b{display:block}
+section,details.card{order:0!important}
+#log-box{max-height:calc(100vh - 200px);overflow:auto}
+}
+@media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}.rail[data-run=opening] .dot,.rail[data-run=closing] .dot{animation:none}}
+</style></head><body class="unknown">
+<header><div class="wrap">
+<div class="top"><span>Контроллер ворот</span><span id="link" role="status">Подключение…</span></div>
+<h1 id="title">Загрузка…</h1><p id="lead"></p>
+<div class="track" aria-hidden="true">
+<div class="end"><span class="lamp" id="lamp-closed"></span><span>закрыто</span></div>
+<div class="rail" id="rail" data-run="none"><span class="dot"></span></div>
+<div class="end"><span class="lamp" id="lamp-open"></span><span>открыто</span></div>
+</div>
+</div></header>
+<main class="wrap" id="main">
+<div class="alert" id="alert" role="alert" hidden><strong id="alert-title"></strong><span id="alert-text"></span></div>
+<div class="col-a">
+<section class="s-reeds" aria-labelledby="h-reeds"><h2 id="h-reeds">Состояние и герконы</h2>
+<dl class="rows">
+<dt>Показано в Home</dt><dd id="home"></dd>
+<dt>Команда</dt><dd id="command"></dd>
+<dt>Последняя ошибка</dt><dd id="error"></dd>
+<dt>Конечное положение установилось</dt><dd id="settled"></dd>
+</dl>
+<h3>Геркон «закрыто»</h3>
+<dl class="rows">
+<dt>Уровень после фильтра</dt><dd id="closed-level"></dd>
+<dt>Сырой уровень</dt><dd id="closed-raw"></dd>
+<dt>Ложных отклонений за минуту</dt><dd id="closed-glitches"></dd>
+</dl>
+<h3>Геркон «открыто»</h3>
+<dl class="rows">
+<dt>Уровень после фильтра</dt><dd id="open-level"></dd>
+<dt>Сырой уровень</dt><dd id="open-raw"></dd>
+<dt>Ложных отклонений за минуту</dt><dd id="open-glitches"></dd>
+</dl></section>
+<section class="s-measure" aria-labelledby="h-measure"><h2 id="h-measure">Замеры устройства</h2>
+<dl class="rows">
+<dt>Последнее полное открытие</dt><dd id="m-open"></dd>
+<dt>Последнее полное закрытие</dt><dd id="m-close"></dd>
+<dt>От импульса до ухода с геркона</dt><dd id="m-depart"></dd>
+</dl></section>
+<details class="card s-settings" id="settings-box"><summary>Настройки</summary>
+<form id="settings" novalidate>
+<div class="f" id="f-open_s"><label for="open_s">Время полного открытия, с</label><input id="open_s" name="open_s" type="text" inputmode="numeric" autocomplete="off" aria-describedby="h-open_s e-open_s"><span class="hint" id="h-open_s"></span><span class="e" id="e-open_s" hidden></span></div>
+<div class="f" id="f-close_s"><label for="close_s">Время полного закрытия, с</label><input id="close_s" name="close_s" type="text" inputmode="numeric" autocomplete="off" aria-describedby="h-close_s e-close_s"><span class="hint" id="h-close_s"></span><span class="e" id="e-close_s" hidden></span></div>
+<div class="f" id="f-delay_s"><label for="delay_s">Задержка перед движением, с</label><input id="delay_s" name="delay_s" type="text" inputmode="numeric" autocomplete="off" aria-describedby="h-delay_s e-delay_s"><span class="hint" id="h-delay_s"></span><span class="e" id="e-delay_s" hidden></span></div>
+<div class="actions"><button id="save" type="submit" disabled>Сохранить</button><button id="defaults" type="button" class="alt" disabled>По умолчанию</button></div>
+<p class="msg" id="saved" role="status"></p>
+</form>
+<h2>Окна, которые получаются из сохранённых настроек</h2>
+<dl class="rows" id="windows">
+<dt>Окно хода</dt><dd id="w-window"></dd>
+<dt>Время подтверждения ухода с геркона</dt><dd id="w-confirm"></dd>
+<dt>Наибольшее ожидание перед импульсом</dt><dd id="w-wait"></dd>
+<dt>Наибольшая длина команды</dt><dd id="w-command"></dd>
+</dl>
+<p class="note">Новые значения действуют со следующего движения ворот, идущее не пересчитывается.</p>
+</details>
+<section class="s-demo" id="demo" aria-labelledby="h-demo" hidden><h2 id="h-demo">Демо-сборка: управление моделью</h2>
+<p class="note">Это модель ворот внутри прошивки, настоящие ворота она не трогает.</p>
+<div class="demo-row"><b>Препятствие</b><div><button type="button" data-demo="obstacle">Создать препятствие</button></div></div>
+<div class="demo-row"><b>Фотоэлемент</b><div><button type="button" data-demo="photocell-on">Луч перекрыт</button><button type="button" data-demo="photocell-off">Луч свободен</button></div></div>
+<div class="demo-row"><b>Вход S (стоп)</b><div><button type="button" data-demo="stop-on">Активен</button><button type="button" data-demo="stop-off">Отпущен</button></div></div>
+<div class="demo-row"><b>Датчики</b><div><button type="button" data-demo="fault-both">Оба геркона замкнуты</button><button type="button" data-demo="fault-cut">Обрыв линии «закрыто»</button><button type="button" data-demo="fault-off">Исправны</button></div></div>
+<p class="msg" id="demo-msg" role="status"></p>
+</section>
+<section class="s-device" aria-labelledby="h-device"><h2 id="h-device">Устройство</h2>
+<dl class="rows">
+<dt>Версия прошивки</dt><dd id="version"></dd>
+<dt>Время с запуска</dt><dd id="uptime"></dd>
+<dt>Номер запуска</dt><dd id="boots"></dd>
+<dt>Причина последнего сброса</dt><dd id="reset"></dd>
+<dt>Уровень Wi-Fi</dt><dd id="rssi"></dd>
+<dt>Наименьший свободный объём кучи с запуска</dt><dd id="heap"></dd>
+<dt>Запас стека сервера страницы</dt><dd id="stack"></dd>
+</dl></section>
+</div>
+<div class="col-b">
+<section class="s-log" aria-labelledby="h-log"><h2 id="h-log">Журнал</h2>
+<p class="note">Последние записи, новые сверху. Время пересчитано в часы этого браузера. Журнал хранится в памяти устройства и очищается при перезагрузке.</p>
+<div id="log-box" tabindex="0" role="region" aria-labelledby="h-log"><ul id="log"></ul><p class="note" id="log-empty">Записей пока нет.</p></div>
+</section>
+</div>
+</main>
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+// Every value from the device reaches the page through textContent only.
+const setText = (id, text) => { const node = $(id); if (node.textContent !== text) node.textContent = text; };
+const NUMBER = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 1 });
+const fmt = n => NUMBER.format(n);
+const fmtSec = ms => `${fmt(ms / 1000)} с`;
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+const POLL_MS = 1000;
+const RETRY_MS = 3000;
+const REQUEST_TIMEOUT_MS = 4000;
+const LOG_PAGE = 20;       // WEB_LOG_MAX_ITEMS
+const LOG_KEPT = 100;      // EVENT_LOG_CAPACITY
+const LOG_PAGES_PER_CYCLE = 6;
+const WRAP_MS = 2 ** 32;   // the device's log time is a uint32 in milliseconds
+
+// The names below follow the device's enums; the page keeps the words, the device sends numbers or tokens.
+const STATES = new Map([
+  ['UNKNOWN', ['unknown', 'Состояние неизвестно', 'Ждём первые показания герконов.']],
+  ['CLOSED', ['closed', 'Ворота закрыты', 'Магнит у геркона «закрыто».']],
+  ['OPEN', ['open', 'Ворота открыты', 'Магнит у геркона «открыто».']],
+  ['OPENING', ['opening', 'Ворота открываются', 'Идёт ход к геркону «открыто».']],
+  ['CLOSING', ['closing', 'Ворота закрываются', 'Идёт ход к геркону «закрыто».']],
+  ['MOVING', ['moving', 'Ворота в движении', 'Между герконами, направление неизвестно.']],
+  ['PARTIAL', ['partial', 'Ворота приоткрыты', 'Остановились между герконами.']],
+  ['FAULT', ['fault', 'Неисправность датчиков', 'Оба геркона замкнуты слишком долго.']],
+]);
+const ERRORS = new Map([
+  ['NO_CONFIRM', ['Ворота не тронулись', 'После импульса ворота не ушли с геркона, или импульс не удалось начать.']],
+  ['OBSTACLE', ['Препятствие', 'Ворота пошли закрываться и вернулись в положение «открыто».']],
+  ['WRONG_DIRECTION', ['Ворота встали не там', 'Ворота остановились на герконе, противоположном цели команды.']],
+  ['TRAVEL_TIMEOUT', ['Ворота не доехали', 'За отведённое время ворота не пришли ни на один геркон.']],
+  ['SENSOR_FAULT', ['Неисправность датчиков', 'Оба геркона замкнуты слишком долго: проверьте кабели, магниты и зазор.']],
+]);
+const TARGETS = new Map([['OPEN', 'открыть'], ['CLOSED', 'закрыть']]);
+const HOME_POSITIONS = new Map([
+  ['UNKNOWN', 'не показывается'], ['CLOSED', 'закрыто'], ['OPEN', 'открыто'], ['PARTIAL', 'приоткрыто'],
+]);
+const HOME_MOTIONS = new Map([['OPENING', 'открывается'], ['CLOSING', 'закрывается'], ['UNKNOWN', 'движение']]);
+// esp_reset_reason_t
+const RESETS = new Map([
+  [0, 'неизвестна'], [1, 'включение питания'], [2, 'внешний сигнал сброса'], [3, 'программная перезагрузка'],
+  [4, 'сбой программы'], [5, 'сторожевой таймер прерываний'], [6, 'сторожевой таймер задачи'],
+  [7, 'другой сторожевой таймер'], [8, 'выход из сна'], [9, 'просадка питания'], [10, 'SDIO'], [11, 'USB'],
+  [12, 'JTAG'], [13, 'ошибка efuse'], [14, 'сбой питания'], [15, 'зависание процессора'],
+]);
+// gate_error_t as it appears in the log: the numbers, not the tokens of /api/status
+const LOG_ERRORS = new Map([
+  [1, 'ворота не тронулись'], [2, 'препятствие'], [3, 'ворота встали не там'], [4, 'ворота не доехали'],
+  [5, 'неисправность датчиков'],
+]);
+const REED_NAMES = ['«закрыто»', '«открыто»'];
+const level = near => (near ? 'магнит рядом' : 'магнит далеко');
+const word = (map, key, fallback) => map.get(key) ?? fallback;
+
+// event_kind_t -> text and whether the record is a problem. `d` is the record's data, a number.
+const EVENTS = new Map([
+  [1, d => ({ text: `Запуск, причина сброса: ${word(RESETS, d, `код ${d}`)}` })],
+  [2, d => ({ text: `Геркон «закрыто»: ${level(d === 1)}` })],
+  [3, d => ({ text: `Геркон «открыто»: ${level(d === 1)}` })],
+  [4, d => ({ text: `Команда из Home: ${d === 0 ? 'открыть' : 'закрыть'}` })],
+  [5, d => (d === 1 ? { text: 'Импульс на реле начат' } : { text: 'Импульс не начат: реле отказало', bad: true })],
+  [6, d => (d === 0 ? { text: 'Команда выполнена' }
+    : { text: `Команда не выполнена: ${word(LOG_ERRORS, d, `код ошибки ${d}`)}`, bad: true })],
+  [7, () => ({ text: 'Неисправность датчиков: вход в неисправность', bad: true })],
+  [8, () => ({ text: 'Неисправность датчиков: выход из неисправности' })],
+  [9, d => ({ text: `Нестабильный геркон ${REED_NAMES[d] ?? '(неизвестный)'}`, bad: true })],
+  [10, d => ({ text: `Ход дольше настройки: ${d >= 0 ? 'открытие' : 'закрытие'} ${fmtSec(Math.abs(d))}`, bad: true })],
+  [11, () => ({ text: 'Wi-Fi пропал', bad: true })],
+  [12, d => ({ text: d === 0 ? 'Wi-Fi вернулся, уровень неизвестен' : `Wi-Fi вернулся, уровень ${fmt(d)} дБм` })],
+  [13, d => ({ text: `Настройка изменена: время открытия ${fmt(d)} с` })],
+  [14, d => ({ text: `Настройка изменена: время закрытия ${fmt(d)} с` })],
+  [15, d => ({ text: `Настройка изменена: задержка перед движением ${fmt(d)} с` })],
+  [16, () => ({ text: 'Настройки взяты по умолчанию: сохранённых нет или они повреждены' })],
+]);
+const describe = (kind, data) => EVENTS.get(kind)?.(data) ?? { text: `Событие ${kind}, данные ${data}` };
+
+class HttpError extends Error {
+  constructor(status) { super(`HTTP ${status}`); this.status = status; }
+}
+
+// The device answers one request at a time, so a stuck request must not wait forever.
+// The timer runs until the body is read: a device that stops halfway through an answer must not hang the page.
+async function request(url, options, read) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+  try {
+    const response = await fetch(url, { cache: 'no-store', ...options, signal: controller.signal });
+    if (!response.ok) throw new HttpError(response.status);
+    return await read(response);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+const getJson = url => request(url, {}, response => response.json());
+// A POST carries the header that other websites cannot add to a request without a preflight.
+const post = (url, body) => request(url, { method: 'POST', headers: { 'X-Gate-Request': '1' }, body }, response => response.text());
+
+function fmtDuration(totalSeconds) {
+  const days = Math.floor(totalSeconds / 86400);
+  const hours = Math.floor(totalSeconds % 86400 / 3600);
+  const minutes = Math.floor(totalSeconds % 3600 / 60);
+  const seconds = totalSeconds % 60;
+  if (days > 0) return `${days} д ${hours} ч ${minutes} мин`;
+  if (hours > 0) return `${hours} ч ${minutes} мин`;
+  if (minutes > 0) return `${minutes} мин ${seconds} с`;
+  return `${seconds} с`;
+}
+
+/* ---------- Clock: the device's time since start in the browser's clock ---------- */
+
+const TIME_ONLY = new Intl.DateTimeFormat('ru-RU', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+const DATE_TIME = new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+let bootEpoch = Infinity;   // the browser time of the device's start, estimated
+
+// Each sample is at or after the true start (the uptime is cut to whole seconds), so the smallest is the best.
+function noteUptime(uptimeSeconds) {
+  bootEpoch = Math.min(bootEpoch, Date.now() - uptimeSeconds * 1000);
+}
+// The latest moment not after now whose time since start is atMs, modulo the uint32 wrap.
+function browserTime(atMs) {
+  const now = Date.now();
+  const wraps = Math.max(0, Math.floor((now - bootEpoch - atMs) / WRAP_MS));
+  return new Date(Math.min(now, bootEpoch + atMs + wraps * WRAP_MS));
+}
+function fmtWhen(when) {
+  if (Number.isNaN(when.getTime())) return '—';
+  const today = new Date();
+  return (when.toDateString() === today.toDateString() ? TIME_ONLY : DATE_TIME).format(when);
+}
+
+/* ---------- Status ---------- */
+
+let boots = null;
+let settingsReady = false;
+
+function setBody(name) { if (document.body.className !== name) document.body.className = name; }
+
+function drawReed(prefix, reed) {
+  setText(`${prefix}-level`, reed.known ? level(reed.level) : 'ещё не определён');
+  setText(`${prefix}-raw`, level(reed.raw));
+  setText(`${prefix}-glitches`, fmt(reed.glitches));
+}
+
+function homeText(home) {
+  if (home.fault) return 'неисправность, положение неизвестно';
+  return HOME_MOTIONS.get(home.motion) ?? word(HOME_POSITIONS, home.position, '?');
+}
+
+function drawMeasured(id, ms, limitSeconds) {
+  const node = $(id);
+  const text = ms === 0 ? 'ещё нет' : fmtSec(ms);
+  const over = limitSeconds !== undefined && ms > limitSeconds * 1000;
+  setText(id, over ? `${text}, дольше настройки` : text);
+  node.classList.toggle('warn', over);
+}
+
+function drawStatus(s) {
+  const [cls, title, lead] = STATES.get(s.state) ?? STATES.get('UNKNOWN');
+  setBody(cls);
+  setText('title', title);
+  setText('lead', lead);
+  $('lamp-closed').classList.toggle('on', s.reeds.closed.known && s.reeds.closed.level);
+  $('lamp-open').classList.toggle('on', s.reeds.open.known && s.reeds.open.level);
+  const run = ['OPENING', 'CLOSING'].includes(s.state) ? cls : (['MOVING', 'PARTIAL'].includes(s.state) ? 'still' : 'none');
+  $('rail').dataset.run = run;
+  setText('link', 'На связи');
+  $('main').classList.remove('stale');
+
+  const [errTitle, errText] = ERRORS.get(s.error) ?? [null, null];
+  $('alert').hidden = errTitle === null;
+  if (errTitle !== null) { setText('alert-title', errTitle); setText('alert-text', errText); }
+  setText('error', errTitle ?? 'нет');
+
+  setText('home', homeText(s.home));
+  setText('command', s.busy ? `идёт: ${word(TARGETS, s.target, 'без цели')}` : 'нет');
+  setText('settled', s.settled ? 'да' : 'нет');
+  drawReed('closed', s.reeds.closed);
+  drawReed('open', s.reeds.open);
+
+  drawMeasured('m-open', s.measured.open_ms, settingsLoaded?.open_s);
+  drawMeasured('m-close', s.measured.close_ms, settingsLoaded?.close_s);
+  drawMeasured('m-depart', s.measured.depart_ms);
+
+  setText('version', s.version);
+  setText('uptime', fmtDuration(s.uptime_s));
+  setText('boots', fmt(s.boots));
+  setText('reset', word(RESETS, s.reset, `код ${s.reset}`));
+  setText('rssi', s.rssi === null ? 'нет данных' : `${fmt(s.rssi)} дБм`);
+  setText('heap', `${fmt(s.heap_min / 1024)} КиБ`);
+  setText('stack', `${fmt(s.stack_free / 1024)} КиБ`);
+  drawDemo(s.demo);
+}
+
+function drawOffline(error) {
+  setBody('unknown');
+  $('rail').dataset.run = 'none';
+  if (error instanceof HttpError && error.status === 401) {
+    setText('title', 'Нужен пароль');
+    setText('lead', 'Обновите страницу и введите пароль.');
+  } else {
+    setText('title', 'Нет связи с устройством');
+    setText('lead', 'Показания ниже могут быть устаревшими. Проверьте питание устройства и Wi-Fi.');
+  }
+  setText('link', 'Не на связи');
+  $('main').classList.add('stale');
+}
+
+/* ---------- Demo controls ---------- */
+
+const DEMO_PRESSED = new Map([
+  ['photocell-on', d => d.photocell], ['photocell-off', d => !d.photocell],
+  ['stop-on', d => d.stop_input], ['stop-off', d => !d.stop_input],
+  ['fault-both', d => d.reed_fault === 1], ['fault-cut', d => d.reed_fault === 3], ['fault-off', d => d.reed_fault === 0],
+]);
+
+function drawDemo(demo) {
+  $('demo').hidden = demo === null;
+  if (demo === null) return;
+  for (const button of document.querySelectorAll('[data-demo]')) {
+    const pressed = DEMO_PRESSED.get(button.dataset.demo);
+    if (pressed) button.setAttribute('aria-pressed', String(pressed(demo)));
+  }
+}
+
+$('demo').addEventListener('click', async event => {
+  const button = event.target.closest('[data-demo]');
+  if (!button) return;
+  const note = $('demo-msg');
+  note.className = 'msg';
+  try {
+    await post(`/api/demo/${button.dataset.demo}`);
+    note.textContent = '';
+    restartLoop();
+  } catch (error) {
+    note.className = 'msg err';
+    note.textContent = error instanceof HttpError ? 'Устройство отклонило действие.' : 'Нет связи с устройством.';
+  }
+});
+
+/* ---------- Log ---------- */
+
+const logList = $('log');
+let logCursor = 0;   // the sequence number of the next record to ask for
+
+function resetLog() {
+  logList.replaceChildren();
+  logCursor = 0;
+  $('log-empty').hidden = false;
+}
+
+function logEntry(record) {
+  const [atMs, kind, data] = record;
+  const event = describe(kind, data);
+  const item = document.createElement('li');
+  const time = document.createElement('time');
+  const text = document.createElement('span');
+  const when = browserTime(atMs);
+  if (!Number.isNaN(when.getTime())) time.dateTime = when.toISOString();
+  time.textContent = fmtWhen(when);
+  text.textContent = event.text;
+  if (event.bad) item.className = 'bad';
+  item.append(time, text);
+  return item;
+}
+
+function addGap() {
+  const item = document.createElement('li');
+  item.className = 'gap';
+  const text = document.createElement('span');
+  text.textContent = 'Часть записей пропущена: их вытеснили новые.';
+  item.append(document.createElement('time'), text);
+  return item;
+}
+
+// Fetches what is new in pages and puts it on top. The cursor is a sequence number, so a record is never shown twice.
+async function syncLog() {
+  for (let page = 0; page < LOG_PAGES_PER_CYCLE; page++) {
+    const log = await getJson(`/api/log?from=${logCursor}`);
+    if (log.next < logCursor) {   // the device has fewer records than we have seen: its log started over
+      resetLog();
+      continue;
+    }
+    const start = Math.max(logCursor, log.first);
+    const fresh = document.createDocumentFragment();
+    if (logCursor > 0 && log.first > logCursor) fresh.prepend(addGap());
+    for (const record of log.items) fresh.prepend(logEntry(record));
+    logList.prepend(fresh);
+    while (logList.children.length > LOG_KEPT) logList.lastElementChild.remove();
+    logCursor = start + log.items.length;
+    $('log-empty').hidden = logList.children.length > 0;
+    if (log.items.length < LOG_PAGE) return;
+  }
+}
+
+/* ---------- Settings ---------- */
+
+// The ranges mirror gate_settings.h; the device checks them again.
+const FIELDS = [
+  { name: 'open_s', min: 5, max: 90, measured: 'open_ms', measuredLabel: 'Замер устройства' },
+  { name: 'close_s', min: 5, max: 90, measured: 'close_ms', measuredLabel: 'Замер устройства' },
+  { name: 'delay_s', min: 0, max: 10, measured: 'depart_ms', measuredLabel: 'От импульса до ухода с геркона, замер' },
+];
+const form = $('settings');
+let settingsLoaded = null;
+let dirty = false;
+
+const input = field => form.elements[field.name];
+const parsed = field => {
+  const raw = input(field).value.trim();
+  return /^\d{1,3}$/.test(raw) ? Number(raw) : null;
+};
+
+function problem(field) {
+  const value = parsed(field);
+  if (value === null) return 'Введите целое число секунд.';
+  if (value < field.min || value > field.max) return `Допустимо от ${field.min} до ${field.max} с.`;
+  return '';
+}
+function showProblem(field) {
+  const text = problem(field);
+  const error = $(`e-${field.name}`);
+  error.textContent = text;
+  error.hidden = text === '';
+  $(`f-${field.name}`).classList.toggle('bad', text !== '');
+  input(field).setAttribute('aria-invalid', String(text !== ''));
+  return text;
+}
+function setDirty(on) {
+  dirty = on;
+  $('save').disabled = !on;
+}
+const differsFromLoaded = () => settingsLoaded === null
+  || FIELDS.some(field => parsed(field) !== settingsLoaded[field.name]);
+
+function fillForm(values) {
+  for (const field of FIELDS) input(field).value = String(values[field.name]);
+  FIELDS.forEach(showProblem);
+}
+
+function drawWindows(settings) {
+  setText('w-window', fmtSec(settings.window_ms));
+  setText('w-confirm', fmtSec(settings.confirm_ms));
+  setText('w-wait', fmtSec(settings.max_wait_ms));
+  setText('w-command', fmtSec(settings.max_command_ms));
+}
+
+function drawFieldHints(measured) {
+  for (const field of FIELDS) {
+    const ms = measured[field.measured];
+    setText(`h-${field.name}`, `От ${field.min} до ${field.max} с. ${field.measuredLabel}: ${ms === 0 ? 'ещё нет' : fmtSec(ms)}.`);
+  }
+}
+
+async function loadSettings() {
+  const settings = await getJson('/api/settings');
+  settingsLoaded = settings;
+  drawWindows(settings);
+  if (!dirty) fillForm(settings);
+  $('defaults').disabled = false;
+  settingsReady = true;
+}
+
+form.addEventListener('input', () => {
+  setDirty(differsFromLoaded());
+  $('saved').textContent = '';
+  for (const field of FIELDS) if (!$(`e-${field.name}`).hidden) showProblem(field);
+});
+form.addEventListener('change', () => FIELDS.forEach(showProblem));
+
+$('defaults').addEventListener('click', () => {
+  if (settingsLoaded === null) return;
+  fillForm(settingsLoaded.defaults);
+  setDirty(differsFromLoaded());
+  const note = $('saved');
+  note.className = 'msg';
+  note.textContent = dirty
+    ? 'Значения по умолчанию подставлены. Они вступят в силу после нажатия «Сохранить».'
+    : 'Сейчас уже действуют значения по умолчанию.';
+});
+
+form.addEventListener('submit', async event => {
+  event.preventDefault();
+  const bad = FIELDS.filter(showProblem);
+  if (bad.length > 0) { input(bad[0]).focus(); return; }
+  const body = new URLSearchParams(FIELDS.map(field => [field.name, String(parsed(field))]));
+  const note = $('saved');
+  $('save').disabled = true;
+  note.className = 'msg';
+  note.textContent = 'Сохраняю…';
+  try {
+    await post('/api/settings', body);
+    setDirty(false);
+    await loadSettings();
+    fillForm(settingsLoaded);
+    note.textContent = 'Настройки сохранены. Новые значения действуют со следующего движения ворот.';
+    restartLoop();
+  } catch (error) {
+    note.className = 'msg err';
+    note.textContent = error instanceof HttpError
+      ? `Не сохранено: устройство ответило ${error.status}. Проверьте значения.`
+      : 'Не сохранено: нет связи с устройством.';
+    setDirty(true);
+  }
+});
+
+/* ---------- Main loop ---------- */
+
+function startedAgain(s) {
+  if (boots !== null && s.boots !== boots) {
+    // A new start: its log and its clock begin again, and its settings are read again.
+    resetLog();
+    bootEpoch = Infinity;
+    settingsReady = false;
+  }
+  boots = s.boots;
+}
+
+async function cycle() {
+  const s = await getJson('/api/status');
+  startedAgain(s);
+  noteUptime(s.uptime_s);
+  drawStatus(s);
+  drawFieldHints(s.measured);
+  if (!settingsReady) await loadSettings();
+  await syncLog();
+}
+
+let loopId = 0;
+async function loop(id) {
+  while (id === loopId && !document.hidden) {
+    let delay = POLL_MS;
+    try {
+      await cycle();
+    } catch (error) {
+      drawOffline(error);
+      delay = RETRY_MS;
+    }
+    await sleep(delay);
+  }
+}
+function restartLoop() { loop(++loopId); }
+document.addEventListener('visibilitychange', restartLoop);
+restartLoop();
+</script></body></html>

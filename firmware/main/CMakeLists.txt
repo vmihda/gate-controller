@@ -36,3 +36,18 @@ idf_component_register(
 )
 
 target_compile_options(${COMPONENT_LIB} PRIVATE -Wall -Wextra -Werror)
+
+if(gate_with_matter)
+    # The device page is stored and sent compressed. Built in every Matter build, including those that leave
+    # the page off with an empty password: the symbols are only referenced by web_ui.cpp.
+    idf_build_get_property(python PYTHON)
+    set(page_source "${CMAKE_CURRENT_SOURCE_DIR}/web_ui_page.html")
+    set(page_gzip "${CMAKE_CURRENT_BINARY_DIR}/web_ui_page.html.gz")
+    add_custom_command(
+        OUTPUT "${page_gzip}"
+        COMMAND "${python}" "${CMAKE_CURRENT_SOURCE_DIR}/gzip_file.py" "${page_source}" "${page_gzip}"
+        DEPENDS "${page_source}" "${CMAKE_CURRENT_SOURCE_DIR}/gzip_file.py"
+        VERBATIM
+    )
+    target_add_binary_data(${COMPONENT_LIB} "${page_gzip}" BINARY DEPENDS "${page_gzip}")
+endif()

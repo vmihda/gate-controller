@@ -1,6 +1,6 @@
-// The device page's HTTP API on the home network: status, settings, the event log and, in the demo build,
-// the controls of the simulated gate. Every path needs the Basic password of this unit
-// (CONFIG_GATE_WEB_PASSWORD); a POST also needs the X-Gate-Request header. No path sends a gate command.
+// The device page (GET /, web_ui_page.html) and its HTTP API on the home network: status, settings, the event
+// log and, in the demo build, the controls of the simulated gate. Every path needs the Basic password of this
+// unit (CONFIG_GATE_WEB_PASSWORD); a POST also needs the X-Gate-Request header. No path sends a gate command.
 #pragma once
 
 #include <esp_err.h>
