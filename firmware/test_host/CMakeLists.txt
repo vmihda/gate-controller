@@ -31,3 +31,5 @@ add_host_test(test_gate_controller ${GATE_CORE_DIR}/gate_controller.c ${GATE_COR
 add_host_test(test_gate_status ${GATE_CORE_DIR}/gate_status.c ${GATE_CORE_DIR}/gate_controller.c ${GATE_CORE_DIR}/door_model.c ${GATE_CORE_DIR}/gate_settings.c)
 add_host_test(test_gate_view ${GATE_CORE_DIR}/gate_view.c)
 add_host_test(test_emu_logic ${EMU_MAIN_DIR}/emu_logic.c)
+add_host_test(test_event_log ${GATE_CORE_DIR}/event_log.c)
+add_host_test(test_web_json ${GATE_CORE_DIR}/web_json.c ${GATE_CORE_DIR}/gate_view.c ${GATE_CORE_DIR}/gate_status.c ${GATE_CORE_DIR}/gate_controller.c ${GATE_CORE_DIR}/door_model.c ${GATE_CORE_DIR}/gate_settings.c)
