@@ -9,12 +9,13 @@
 #include <esp_matter.h>
 #include <esp_system.h>
 #include <esp_timer.h>
+#include <esp_wifi.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
 #include <platform/CHIPDeviceLayer.h>
 #include <sdkconfig.h>
 
-#include "gate_task.h"
+#include "event_store.h"
 #include "gate_view.h"
 #include "setup_code.h"
 #include "status_led.h"
@@ -25,6 +26,7 @@
 #include <app-common/zap-generated/attributes/Accessors.h>
 #include <app/clusters/window-covering-server/WindowCoveringCluster.h>
 #elif CONFIG_GATE_ENDPOINT_DOOR_LOCK
+#include <app-common/zap-generated/attributes/Accessors.h>
 #include <app/clusters/door-lock-server/door-lock-server.h>
 #endif
 
@@ -49,13 +51,17 @@ const char *const TAG = "matter_app";
 matter_command_handler s_on_command = nullptr;
 uint16_t s_endpoint = 0;
 
-// Every status from the gate task is folded into s_view at once, on the gate task (gate_view_update is
-// pure and short), so a status that a later one supersedes before the Matter task runs still counts: CLOSED
-// then UNKNOWN must leave the view closed. The Matter task shows a copy.
-portMUX_TYPE s_view_lock = portMUX_INITIALIZER_UNLOCKED;
-gate_view_t s_view{};
+// The newest status from the gate task and the number of command errors it has published since the start,
+// both written on the gate task under the lock. The gate task sees every status, so it counts every new error;
+// the Matter task may see only a later status with the same error code (an error, a new command, the same
+// error again) and still shows the error as new.
+portMUX_TYPE s_status_lock = portMUX_INITIALIZER_UNLOCKED;
+gate_status_t s_status{GATE_STATE_UNKNOWN, false, GATE_ERR_NONE, GATE_TARGET_NONE};
+uint32_t s_errors_published = 0;
+
 std::atomic<bool> s_started{false};
 std::atomic<bool> s_apply_scheduled{false};
+std::atomic<bool> s_wifi_connected{false};
 esp_timer_handle_t s_retry_timer = nullptr;  // retries a ScheduleWork that failed, so the newest status is not lost
 constexpr uint64_t schedule_retry_us = 200'000;
 
@@ -65,10 +71,19 @@ constexpr uint64_t schedule_retry_us = 200'000;
 constexpr TickType_t factory_reset_timeout = pdMS_TO_TICKS(10'000);
 
 // Matter task only.
-gate_error_t s_shown_error = GATE_ERR_NONE;  // the error the endpoint shows: tells a new error from a shown one
+gate_error_t s_shown_error = GATE_ERR_NONE;  // the error the endpoint shows
+uint32_t s_errors_shown = 0;                 // s_errors_published when the endpoint last showed an error change
+bool s_wifi_up = false;                      // the state the last Wi-Fi connectivity event gave
+bool s_wifi_was_up = false;                  // the station has connected since the start
+
+// The command error to show against the one the endpoint shows.
+struct error_news {
+    bool fresh;    // a new error was published since the last show
+    bool changed;  // fresh, or the error was cleared since then
+};
 
 // Each kind's show() writes the whole view to the endpoint, every time, and returns whether the error step
-// was done; only then does s_shown_error advance, so a failed error write is retried at the next apply.
+// was done; only then does the shown error advance, so a failed error write is retried at the next apply.
 
 // False when the gate task dropped the command (it logs that); each kind then reports a failure to Home.
 bool command_from_home(gate_cmd_t cmd)
@@ -86,15 +101,6 @@ bool command_from_home(gate_cmd_t cmd)
 #if CONFIG_GATE_ENDPOINT_CLOSURE
 namespace ClosureControl = chip::app::Clusters::ClosureControl;
 
-// ClosureErrorEnum (ClosureControl/Enums.h): the Nice obstacle reversal is "physically blocked"; every other
-// failed command (no reaction, wrong direction, unexpected stop, travel timeout, unknown state) is
-// "internal interference".
-ClosureControl::ClosureErrorEnum closure_error(gate_error_t error)
-{
-    return error == GATE_ERR_OBSTACLE ? ClosureControl::ClosureErrorEnum::kPhysicallyBlocked
-                                      : ClosureControl::ClosureErrorEnum::kInternalInterference;
-}
-
 class closure_delegate final : public ClosureControl::ClosureControlClusterDelegate {
 public:
     // The gate has no stop command (spec, "Команды"): Stop is answered UNSUPPORTED_COMMAND and the gate
@@ -109,6 +115,7 @@ public:
             return Status::InvalidCommand;
         }
         // A dropped command is answered BUSY; the cluster then leaves MainState and the target unchanged.
+        // In FAULT the cluster refuses MoveTo before this, because OverallCurrentState is null.
         switch (position.Value()) {
         case ClosureControl::TargetPositionEnum::kMoveToFullyOpen:
             return command_from_home(GATE_CMD_OPEN) ? Status::Success : Status::Busy;
@@ -136,16 +143,51 @@ endpoint_t *create_gate_endpoint(node_t *node)
     return endpoint::closure::create(node, &config, ENDPOINT_FLAG_NONE, nullptr);
 }
 
-ClosureControl::CurrentPositionEnum closure_position(gate_position_t position)
+// Nothing in UNKNOWN and FAULT: OverallCurrentState is then null.
+std::optional<ClosureControl::CurrentPositionEnum> closure_position(gate_position_t position)
 {
-    return position == GATE_POSITION_CLOSED ? ClosureControl::CurrentPositionEnum::kFullyClosed
-                                            : ClosureControl::CurrentPositionEnum::kFullyOpened;
+    switch (position) {
+    case GATE_POSITION_CLOSED:
+        return ClosureControl::CurrentPositionEnum::kFullyClosed;
+    case GATE_POSITION_OPEN:
+        return ClosureControl::CurrentPositionEnum::kFullyOpened;
+    case GATE_POSITION_PARTIAL:
+        return ClosureControl::CurrentPositionEnum::kPartiallyOpened;
+    case GATE_POSITION_UNKNOWN:
+        break;
+    }
+    return std::nullopt;
 }
 
-ClosureControl::TargetPositionEnum closure_target(gate_position_t position)
+// Nothing for KEEP: the target is left as it is (gate_view_closure_target never gives NULL).
+std::optional<ClosureControl::TargetPositionEnum> closure_target(gate_goal_t goal)
 {
-    return position == GATE_POSITION_CLOSED ? ClosureControl::TargetPositionEnum::kMoveToFullyClosed
-                                            : ClosureControl::TargetPositionEnum::kMoveToFullyOpen;
+    switch (goal) {
+    case GATE_GOAL_OPEN:
+        return ClosureControl::TargetPositionEnum::kMoveToFullyOpen;
+    case GATE_GOAL_CLOSED:
+        return ClosureControl::TargetPositionEnum::kMoveToFullyClosed;
+    case GATE_GOAL_KEEP:
+    case GATE_GOAL_NULL:
+        break;
+    }
+    return std::nullopt;
+}
+
+// ClosureErrorEnum (ClosureControl/Enums.h): an obstacle is "physically blocked"; a position failure and a
+// sensor fault are "internal interference".
+std::optional<ClosureControl::ClosureErrorEnum> closure_error(gate_failure_t failure)
+{
+    switch (failure) {
+    case GATE_FAILURE_OBSTACLE:
+        return ClosureControl::ClosureErrorEnum::kPhysicallyBlocked;
+    case GATE_FAILURE_POSITION:
+    case GATE_FAILURE_SENSORS:
+        return ClosureControl::ClosureErrorEnum::kInternalInterference;
+    case GATE_FAILURE_NONE:
+        break;
+    }
+    return std::nullopt;
 }
 
 // Logs a failed cluster write; true when it succeeded.
@@ -158,50 +200,42 @@ bool closure_ok(const char *what, CHIP_ERROR err)
     return true;
 }
 
-// MainState: Moving while the gate moves or a command runs, else Stopped. A new error goes into
-// CurrentErrorList, which also sends the OperationalError event and sets MainState to Error; MainState then
-// returns to Stopped, because the cluster refuses MoveTo in the Error state and Home must be able to send the
-// next command. The list stays filled until the next command starts. Each step runs whatever the others did.
+// MainState: Moving while the gate moves or a command runs, else Stopped. A changed error replaces
+// CurrentErrorList; a new one also sends the OperationalError event and sets MainState to Error. MainState
+// then returns to Stopped, because the cluster refuses MoveTo in the Error state and Home must be able to send
+// the next command. The list stays filled until the error is cleared. Each step runs whatever the others did.
 // False before the cluster exists.
-bool show(const gate_view_t &view, gate_error_t shown_error)
+bool show(const gate_view_t &view, error_news news)
 {
     ClosureControl::ClosureControlCluster *const cluster = ClosureControl::GetClusterInstance(s_endpoint);
     if (cluster == nullptr) {
         return false;
     }
 
-    // Null until the first recognized state, and the cluster refuses MoveTo while it is null. A recognized
-    // motion before any stationary state (a restart during motion) gives a state with a null position and a
-    // null SecureState, so Home can send commands again.
+    // Null in UNKNOWN and FAULT, and the cluster refuses MoveTo while it is null. Between the reeds, moving or
+    // not, kPartiallyOpened. SecureState: closed; without MotionLatching the cluster accepts true only with
+    // kFullyClosed.
     Nullable<ClosureControl::GenericOverallCurrentState> current;
-    if (view.position != GATE_POSITION_UNKNOWN) {
-        // SecureState: closed. Without MotionLatching, the cluster accepts true only for kFullyClosed.
+    if (const std::optional<ClosureControl::CurrentPositionEnum> position = closure_position(view.position)) {
         current.SetNonNull(ClosureControl::GenericOverallCurrentState(
-            chip::MakeOptional(chip::app::DataModel::MakeNullable(closure_position(view.position))), chip::NullOptional,
-            chip::NullOptional, chip::app::DataModel::MakeNullable(view.position == GATE_POSITION_CLOSED)));
-    } else if (view.motion != GATE_MOTION_NONE) {
-        current.SetNonNull(ClosureControl::GenericOverallCurrentState(
-            chip::MakeOptional(Nullable<ClosureControl::CurrentPositionEnum>()), chip::NullOptional, chip::NullOptional,
-            chip::app::DataModel::NullNullable));
+            chip::MakeOptional(chip::app::DataModel::MakeNullable(*position)), chip::NullOptional, chip::NullOptional,
+            chip::app::DataModel::MakeNullable(*position == ClosureControl::CurrentPositionEnum::kFullyClosed)));
     }
     closure_ok("OverallCurrentState", cluster->SetOverallCurrentState(current));
 
-    gate_position_t target = GATE_POSITION_UNKNOWN;
-    if (gate_view_target(&view, &target)) {
+    if (const std::optional<ClosureControl::TargetPositionEnum> target =
+            closure_target(gate_view_closure_target(&view))) {
         Nullable<ClosureControl::GenericOverallTargetState> overall_target;
-        if (target != GATE_POSITION_UNKNOWN) {
-            overall_target.SetNonNull(ClosureControl::GenericOverallTargetState(
-                chip::MakeOptional(chip::app::DataModel::MakeNullable(closure_target(target)))));
-        }
+        overall_target.SetNonNull(
+            ClosureControl::GenericOverallTargetState(chip::MakeOptional(chip::app::DataModel::MakeNullable(*target))));
         closure_ok("OverallTargetState", cluster->SetOverallTargetState(overall_target));
     }
 
     bool error_shown = true;
-    if (view.error != shown_error) {
+    if (news.changed) {
         cluster->ClearCurrentErrorList();
-        if (view.error != GATE_ERR_NONE) {
-            error_shown =
-                closure_ok("CurrentErrorList", cluster->AddErrorToCurrentErrorList(closure_error(view.error)));
+        if (const std::optional<ClosureControl::ClosureErrorEnum> error = closure_error(gate_view_failure(&view))) {
+            error_shown = closure_ok("CurrentErrorList", cluster->AddErrorToCurrentErrorList(*error));
         }
     }
     closure_ok("MainState", cluster->SetMainState(gate_view_active(&view) ? ClosureControl::MainStateEnum::kMoving
@@ -236,8 +270,8 @@ public:
         if (command_from_home(target.Value() >= WC_PERCENT100THS_MAX_CLOSED ? GATE_CMD_CLOSE : GATE_CMD_OPEN)) {
             return CHIP_NO_ERROR;
         }
-        // Dropped. The SDK answers SUCCESS whatever this returns (it only logs the error), so the target it
-        // wrote is put back to the current position: the SDK then reports the covering stopped.
+        // Dropped, also in FAULT. The SDK answers SUCCESS whatever this returns (it only logs the error), so the
+        // target it wrote is put back to the current position: the SDK then reports the covering stopped.
         WindowCovering::NPercent100ths current;
         if (WindowCovering::Attributes::CurrentPositionLiftPercent100ths::Get(mEndpoint, current) == Status::Success) {
             WindowCovering::Attributes::TargetPositionLiftPercent100ths::Set(mEndpoint, current);
@@ -267,7 +301,7 @@ endpoint_t *create_gate_endpoint(node_t *node)
     if (endpoint == nullptr) {
         return nullptr;
     }
-    // SafetyStatus is optional; it carries the command error.
+    // SafetyStatus is optional; it carries the command error and the sensor fault.
     cluster_t *const cluster = cluster::get(endpoint, WindowCovering::Id);
     if (cluster == nullptr || cluster::window_covering::attribute::create_safety_status(cluster, 0) == nullptr) {
         return nullptr;
@@ -276,44 +310,59 @@ endpoint_t *create_gate_endpoint(node_t *node)
     return endpoint;
 }
 
-WindowCovering::NPercent100ths lift_percent100ths(gate_position_t position)
+// gate_view_wc_target and gate_view_wc_position never give KEEP.
+WindowCovering::NPercent100ths lift_percent100ths(gate_goal_t goal)
 {
     WindowCovering::NPercent100ths value;
-    if (position != GATE_POSITION_UNKNOWN) {
-        value.SetNonNull(position == GATE_POSITION_CLOSED ? WC_PERCENT100THS_MAX_CLOSED : WC_PERCENT100THS_MIN_OPEN);
+    switch (goal) {
+    case GATE_GOAL_CLOSED:
+        value.SetNonNull(WC_PERCENT100THS_MAX_CLOSED);
+        break;
+    case GATE_GOAL_OPEN:
+        value.SetNonNull(WC_PERCENT100THS_MIN_OPEN);
+        break;
+    case GATE_GOAL_NULL:
+    case GATE_GOAL_KEEP:
+        break;
     }
     return value;
 }
 
-// SafetyStatus bits (WindowCovering/Enums.h): the Nice obstacle reversal is ObstacleDetected 0x0020, every
-// other failed command PositionFailure 0x0008. Cleared to 0 when the next command starts.
-chip::BitMask<WindowCovering::SafetyStatus> safety_status(gate_error_t error)
+// Lift (and so global) OperationalStatus. Nothing for LEAVE: the SDK's value from the command's target stays.
+std::optional<WindowCovering::OperationalState> lift_state(gate_op_t operation)
 {
-    chip::BitMask<WindowCovering::SafetyStatus> status;
-    if (error == GATE_ERR_OBSTACLE) {
-        status.Set(WindowCovering::SafetyStatus::kObstacleDetected);
-    } else if (error != GATE_ERR_NONE) {
-        status.Set(WindowCovering::SafetyStatus::kPositionFailure);
-    }
-    return status;
-}
-
-// Lift (and so global) OperationalStatus: the motion's direction, else stopped. Nothing while a command waits
-// for the gate to move: the SDK's value from the command's target stays.
-std::optional<WindowCovering::OperationalState> lift_state(const gate_view_t &view)
-{
-    switch (view.motion) {
-    case GATE_MOTION_OPENING:
+    switch (operation) {
+    case GATE_OP_OPENING:
         return WindowCovering::OperationalState::MovingUpOrOpen;
-    case GATE_MOTION_CLOSING:
+    case GATE_OP_CLOSING:
         return WindowCovering::OperationalState::MovingDownOrClose;
-    case GATE_MOTION_NONE:
+    case GATE_OP_STALL:
+        return WindowCovering::OperationalState::Stall;
+    case GATE_OP_LEAVE:
         break;
     }
-    if (view.busy) {
-        return std::nullopt;
+    return std::nullopt;
+}
+
+// SafetyStatus bits (WindowCovering/Enums.h): an obstacle is ObstacleDetected 0x0020, a position failure
+// PositionFailure 0x0008, a sensor fault HardwareFailure 0x0200. Cleared to 0 with the error.
+chip::BitMask<WindowCovering::SafetyStatus> safety_status(gate_failure_t failure)
+{
+    chip::BitMask<WindowCovering::SafetyStatus> status;
+    switch (failure) {
+    case GATE_FAILURE_OBSTACLE:
+        status.Set(WindowCovering::SafetyStatus::kObstacleDetected);
+        break;
+    case GATE_FAILURE_POSITION:
+        status.Set(WindowCovering::SafetyStatus::kPositionFailure);
+        break;
+    case GATE_FAILURE_SENSORS:
+        status.Set(WindowCovering::SafetyStatus::kHardwareFailure);
+        break;
+    case GATE_FAILURE_NONE:
+        break;
     }
-    return WindowCovering::OperationalState::Stall;
+    return status;
 }
 
 // Logs a failed attribute write; true when it succeeded.
@@ -326,39 +375,35 @@ bool window_covering_ok(const char *what, Status status)
     return true;
 }
 
-// The target goes first, so the SDK computes OperationalStatus from the new target and the new position.
-bool show(const gate_view_t &view, gate_error_t)
+// The target goes first, then the position, so the SDK computes OperationalStatus from the new pair: without
+// a command the target equals the position. SafetyStatus follows the error, so it needs no error news.
+bool show(const gate_view_t &view, error_news)
 {
-    gate_position_t target = GATE_POSITION_UNKNOWN;
-    if (gate_view_target(&view, &target)) {
-        window_covering_ok("TargetPositionLiftPercent100ths",
-                           WindowCovering::Attributes::TargetPositionLiftPercent100ths::Set(
-                               s_endpoint, lift_percent100ths(target)));
-    }
+    window_covering_ok("TargetPositionLiftPercent100ths",
+                       WindowCovering::Attributes::TargetPositionLiftPercent100ths::Set(
+                           s_endpoint, lift_percent100ths(gate_view_wc_target(&view))));
     // Only the Percent100ths position: WindowCovering::LiftPositionSet would also write the absolute and the
     // percent position, which this endpoint does not have.
     window_covering_ok("CurrentPositionLiftPercent100ths",
                        WindowCovering::Attributes::CurrentPositionLiftPercent100ths::Set(
-                           s_endpoint, lift_percent100ths(view.position)));
+                           s_endpoint, lift_percent100ths(gate_view_wc_position(&view))));
     // OperationalStatus last, from the recognised motion: the SDK's own value from target against current says
-    // "stopped" when they are equal or null, as after a stop halfway (position open, then OPENING towards
-    // open) or a restart during motion (position null). Writing OperationalStatus recomputes nothing
-    // (PostAttributeChange has no case for it).
-    if (const std::optional<WindowCovering::OperationalState> state = lift_state(view)) {
+    // "stopped" when they are equal or null, as in a travel the device did not start (position open, target
+    // open). Writing OperationalStatus recomputes nothing (PostAttributeChange has no case for it).
+    if (const std::optional<WindowCovering::OperationalState> state = lift_state(gate_view_wc_operation(&view))) {
         WindowCovering::OperationalStateSet(s_endpoint, WindowCovering::OperationalStatus::kLift, *state);
     }
     // The attribute accessor, not WindowCovering::SafetyStatusSet: the SDK header declares that one with a
     // const reference but defines it with a non-const one, so the declared function does not link.
-    return window_covering_ok("SafetyStatus",
-                              WindowCovering::Attributes::SafetyStatus::Set(s_endpoint, safety_status(view.error)));
+    return window_covering_ok("SafetyStatus", WindowCovering::Attributes::SafetyStatus::Set(
+                                                  s_endpoint, safety_status(gate_view_failure(&view))));
 }
 
 // ============================================================================================================
 // Door Lock (device type 0x000A), Door Lock cluster 0x0101, no optional features.
 // Attributes (zzz_generated/app-common/clusters/DoorLock/AttributeIds.h): LockState 0x0000; event
-// DoorLockAlarm 0x0000 (EventIds.h). The lock has no moving state: Locked only while the gate is closed and
-// still, Unlocked as soon as a motion is recognized or the gate is open (gate_view_shut), so an opening
-// gate does not stay "locked" until it stops.
+// DoorLockAlarm 0x0000 (EventIds.h). The lock has no moving state: Locked only in CLOSED, Unlocked anywhere
+// between the reeds and in OPEN, null in UNKNOWN and FAULT (gate_view_lock_state).
 // ============================================================================================================
 #elif CONFIG_GATE_ENDPOINT_DOOR_LOCK
 namespace DoorLock = chip::app::Clusters::DoorLock;
@@ -375,18 +420,30 @@ endpoint_t *create_gate_endpoint(node_t *node)
     return endpoint::door_lock::create(node, &config, ENDPOINT_FLAG_NONE, nullptr);
 }
 
-// A new command error sends one DoorLockAlarm event with AlarmCode LockJammed (DoorLock/Enums.h,
-// AlarmCodeEnum 0x00). An event cannot be withdrawn, so there is nothing to clear at the next command.
-bool show(const gate_view_t &view, gate_error_t shown_error)
+// The two-argument SetLockState writes LockState without a LockOperation event; null goes through the
+// attribute accessor, which DoorLockServer has no call for.
+bool set_lock_state(gate_lock_t lock)
 {
-    DoorLockServer &server = DoorLockServer::Instance();
-    bool shut = false;
-    if (gate_view_shut(&view, &shut) &&
-        !server.SetLockState(s_endpoint, shut ? DlLockState::kLocked : DlLockState::kUnlocked)) {
+    switch (lock) {
+    case GATE_LOCK_LOCKED:
+        return DoorLockServer::Instance().SetLockState(s_endpoint, DlLockState::kLocked);
+    case GATE_LOCK_UNLOCKED:
+        return DoorLockServer::Instance().SetLockState(s_endpoint, DlLockState::kUnlocked);
+    case GATE_LOCK_NULL:
+        break;
+    }
+    return DoorLock::Attributes::LockState::SetNull(s_endpoint) == Status::Success;
+}
+
+// Each new command error, the sensor fault among them, sends one DoorLockAlarm event with AlarmCode
+// LockJammed (DoorLock/Enums.h, AlarmCodeEnum 0x00). An event cannot be withdrawn, so there is nothing to
+// clear when the error is cleared.
+bool show(const gate_view_t &view, error_news news)
+{
+    if (!set_lock_state(gate_view_lock_state(&view))) {
         ESP_LOGE(TAG, "Door Lock LockState failed");
     }
-    if (view.error != GATE_ERR_NONE && view.error != shown_error &&
-        !server.SendLockAlarmEvent(s_endpoint, AlarmCodeEnum::kLockJammed)) {
+    if (news.fresh && !DoorLockServer::Instance().SendLockAlarmEvent(s_endpoint, AlarmCodeEnum::kLockJammed)) {
         ESP_LOGE(TAG, "Door Lock DoorLockAlarm failed");
         return false;
     }
@@ -401,17 +458,22 @@ bool show(const gate_view_t &view, gate_error_t shown_error)
 void apply_pending(intptr_t)
 {
     s_apply_scheduled.store(false);
-    taskENTER_CRITICAL(&s_view_lock);
-    const gate_view_t view = s_view;
-    taskEXIT_CRITICAL(&s_view_lock);
+    taskENTER_CRITICAL(&s_status_lock);
+    const gate_status_t status = s_status;
+    const uint32_t errors_published = s_errors_published;
+    taskEXIT_CRITICAL(&s_status_lock);
 
     // Logged here, not on the gate task, so console output never delays the gate loop.
-    const gate_status_t status = gate_task_status();
-    ESP_LOGI(TAG, "gate: state=%s busy=%d error=%s", gate_state_name(status.state), status.busy ? 1 : 0,
-             gate_error_name(status.error));
+    ESP_LOGI(TAG, "gate: state=%s busy=%d error=%s target=%s", gate_state_name(status.state), status.busy ? 1 : 0,
+             gate_error_name(status.error), gate_target_name(status.target));
 
-    if (show(view, s_shown_error)) {
-        s_shown_error = view.error;
+    gate_view_t view{};
+    gate_view_update(&view, &status);
+    const bool fresh = errors_published != s_errors_shown;
+    const error_news news{fresh, fresh || status.error != s_shown_error};
+    if (show(view, news)) {
+        s_errors_shown = errors_published;
+        s_shown_error = status.error;
     }
 }
 
@@ -436,8 +498,38 @@ void retry_schedule(void *)
 
 void refresh_connection_state()
 {
-    status_led_set_network(chip::Server::GetInstance().GetFabricTable().FabricCount() > 0,
-                           chip::DeviceLayer::ConnectivityMgr().IsWiFiStationConnected());
+    const bool wifi_connected = chip::DeviceLayer::ConnectivityMgr().IsWiFiStationConnected();
+    s_wifi_connected.store(wifi_connected);
+    status_led_set_network(chip::Server::GetInstance().GetFabricTable().FabricCount() > 0, wifi_connected);
+}
+
+// The level of the access point the station is connected to, in dBm; 0 when it cannot be read.
+int32_t wifi_signal_dbm()
+{
+    wifi_ap_record_t ap{};
+    return esp_wifi_sta_get_ap_info(&ap) == ESP_OK ? ap.rssi : 0;
+}
+
+// An event only for a change after the first connection: a start without the network writes none.
+void log_wifi_change(chip::DeviceLayer::ConnectivityChange result)
+{
+    if (result == chip::DeviceLayer::kConnectivity_NoChange) {
+        return;
+    }
+    const bool up = result == chip::DeviceLayer::kConnectivity_Established;
+    if (up == s_wifi_up) {
+        return;
+    }
+    s_wifi_up = up;
+    if (!s_wifi_was_up) {
+        s_wifi_was_up = true;  // the first connection: up is true here, since s_wifi_up started false
+        return;
+    }
+    if (up) {
+        event_store_add(EVENT_WIFI_BACK, wifi_signal_dbm());
+    } else {
+        event_store_add(EVENT_WIFI_LOST, 0);
+    }
 }
 
 void on_device_event(const chip::DeviceLayer::ChipDeviceEvent *event, intptr_t)
@@ -449,9 +541,12 @@ void on_device_event(const chip::DeviceLayer::ChipDeviceEvent *event, intptr_t)
         refresh_connection_state();
         apply_pending(0);  // statuses that came before the cluster existed
         break;
+    case kWiFiConnectivityChange:
+        log_wifi_change(event->WiFiConnectivityChange.Result);
+        refresh_connection_state();
+        break;
     case kCommissioningComplete:
     case kFabricRemoved:
-    case kWiFiConnectivityChange:
     case kInterfaceIpAddressChanged:
         refresh_connection_state();
         break;
@@ -488,7 +583,8 @@ bool emberAfPluginDoorLockOnDoorLockCommand(chip::EndpointId, const Nullable<chi
                                             const Nullable<chip::NodeId> &, const chip::Optional<chip::ByteSpan> &,
                                             OperationErrorEnum &err)
 {
-    // A dropped command fails: the server answers FAILURE and sends LockOperationError with this reason.
+    // A dropped command, also in FAULT, fails: the server answers FAILURE and sends LockOperationError with
+    // this reason.
     if (!command_from_home(GATE_CMD_CLOSE)) {
         err = OperationErrorEnum::kUnspecified;
         return false;
@@ -514,7 +610,6 @@ esp_err_t matter_app_start(matter_command_handler on_command)
         return ESP_ERR_INVALID_ARG;
     }
     s_on_command = on_command;
-    gate_view_init(&s_view);
     const esp_timer_create_args_t retry_args = {
         .callback = retry_schedule,
         .arg = nullptr,
@@ -549,14 +644,22 @@ esp_err_t matter_app_start(matter_command_handler on_command)
     return err;
 }
 
-void matter_app_publish(gate_state_t state, bool busy, gate_error_t error)
+void matter_app_publish(const gate_status_t &status)
 {
-    taskENTER_CRITICAL(&s_view_lock);
-    gate_view_update(&s_view, state, busy, error);
-    taskEXIT_CRITICAL(&s_view_lock);
+    taskENTER_CRITICAL(&s_status_lock);
+    if (status.error != GATE_ERR_NONE && status.error != s_status.error) {
+        ++s_errors_published;
+    }
+    s_status = status;
+    taskEXIT_CRITICAL(&s_status_lock);
     if (s_started.load()) {
         schedule_apply();
     }
+}
+
+bool matter_app_is_wifi_connected()
+{
+    return s_wifi_connected.load();
 }
 
 void matter_app_factory_reset()

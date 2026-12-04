@@ -46,14 +46,23 @@ esp_err_t init_nvs()
     return err;
 }
 
-void select_builtin_antenna()
+// Low on the power pin enables the RF switch; the select pin picks the antenna: low the ceramic one, high
+// the one on U.FL (CONFIG_GATE_EXTERNAL_ANTENNA).
+void select_antenna()
 {
 #if BOARD_HAS_RF_SWITCH
     for (const gpio_num_t pin : {board::rf_switch_power_pin, board::rf_switch_select_pin}) {
         gpio_reset_pin(pin);
         gpio_set_direction(pin, GPIO_MODE_OUTPUT);
-        gpio_set_level(pin, 0);
     }
+    gpio_set_level(board::rf_switch_power_pin, 0);
+#if CONFIG_GATE_EXTERNAL_ANTENNA
+    gpio_set_level(board::rf_switch_select_pin, 1);
+    ESP_LOGI(TAG, "antenna: external, U.FL");
+#else
+    gpio_set_level(board::rf_switch_select_pin, 0);
+    ESP_LOGI(TAG, "antenna: built-in");
+#endif
 #endif
 }
 
@@ -106,7 +115,7 @@ extern "C" void app_main()
     ESP_ERROR_CHECK(relay_out_init());
     log_reset_reason();
     ESP_ERROR_CHECK(init_nvs());  // after relay_out_init: D1 is already driven low
-    select_builtin_antenna();
+    select_antenna();
 
     ESP_ERROR_CHECK(reed_in_init());
     gate_settings_t settings{};

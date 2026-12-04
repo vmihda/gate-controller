@@ -1,5 +1,6 @@
 // The device's event log (event_log, EVENT_LOG_CAPACITY records in RAM) behind a lock, shared by every task:
-// the gate task, app_main, the settings store and the page write to it, the page reads it.
+// the gate task, app_main, matter_app (the Wi-Fi events, see matter_app.h), the settings store and the page
+// write to it, the page reads it.
 #pragma once
 
 #include <cstddef>

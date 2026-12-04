@@ -51,4 +51,13 @@ menu "Gate controller"
         help
             Set in the same settings file as GATE_SETUP_PASSCODE.
 
+    config GATE_EXTERNAL_ANTENNA
+        bool "Use the external antenna on the U.FL connector"
+        depends on IDF_TARGET_ESP32C6
+        default n
+        help
+            The XIAO ESP32-C6 uses its ceramic antenna unless this is set; set, the RF switch power pin goes
+            low and the select pin high. Set it only in units/<unit>.defaults of a unit with an antenna on
+            the U.FL connector, which is fitted when the site check measures Wi-Fi worse than -70 dBm.
+
 endmenu
