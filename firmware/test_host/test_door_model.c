@@ -1,0 +1,455 @@
+// Host tests for the door model: door states from the two reed switches, our pulses, time and settings.
+// Every time is relative to g_t0; the whole file runs from t0 = 0 and from just before the uint32_t wrap.
+#include <stdbool.h>
+#include <stdint.h>
+
+#include "door_model.h"
+#include "gate_settings.h"
+#include "minitest.h"
+
+static uint32_t g_t0;
+
+static uint32_t at(uint32_t ms)
+{
+    return g_t0 + ms;
+}
+
+// Starts a model with the default settings (30, 30, 10) and gives it its first levels at t0.
+static void start(door_model_t *m, bool closed_active, bool open_active)
+{
+    gate_settings_t s;
+    gate_settings_defaults(&s);
+    door_model_init(m, &s, at(0));
+    door_model_on_reeds(m, closed_active, open_active, at(0));
+}
+
+static void reeds(door_model_t *m, uint32_t ms, bool closed_active, bool open_active)
+{
+    door_model_on_reeds(m, closed_active, open_active, at(ms));
+}
+
+static door_snapshot_t tick(door_model_t *m, uint32_t ms)
+{
+    door_model_tick(m, at(ms));
+    return door_model_snapshot(m);
+}
+
+static void test_unknown_until_first_levels(void)
+{
+    gate_settings_t s;
+    gate_settings_defaults(&s);
+    door_model_t m;
+    door_model_init(&m, &s, at(0));
+
+    door_snapshot_t d = tick(&m, 5000);
+    CHECK(d.state == GATE_STATE_UNKNOWN);
+    CHECK(!d.settled);
+    CHECK(!door_snapshot_at_rest(&d));
+
+    door_model_on_pulse(&m, at(5000));
+    d = tick(&m, 5010);
+    CHECK(d.state == GATE_STATE_UNKNOWN);
+    CHECK(!d.awaiting_departure);
+
+    reeds(&m, 5020, true, false);
+    CHECK(door_model_snapshot(&m).state == GATE_STATE_CLOSED);
+}
+
+static void test_end_position_published_before_settle(void)
+{
+    door_model_t m;
+    start(&m, true, false);
+    door_snapshot_t d = door_model_snapshot(&m);
+    CHECK(d.state == GATE_STATE_CLOSED);
+    CHECK(!d.settled);
+    d = tick(&m, 2990);
+    CHECK(d.state == GATE_STATE_CLOSED);
+    CHECK(!d.settled);
+    d = tick(&m, 3000);
+    CHECK(d.settled);
+
+    start(&m, false, true);
+    d = door_model_snapshot(&m);
+    CHECK(d.state == GATE_STATE_OPEN);
+    CHECK(!d.settled);
+    d = tick(&m, 2990);
+    CHECK(d.state == GATE_STATE_OPEN);
+    CHECK(!d.settled);
+    d = tick(&m, 3000);
+    CHECK(d.settled);
+}
+
+static void test_pulse_from_closed_is_opening_at_once(void)
+{
+    door_model_t m;
+    start(&m, true, false);
+    (void)tick(&m, 3000);
+
+    door_model_on_pulse(&m, at(4000));
+    door_snapshot_t d = door_model_snapshot(&m);
+    CHECK(d.state == GATE_STATE_OPENING);
+    CHECK(d.awaiting_departure);
+    CHECK(!d.settled);
+    CHECK(d.departures == 0u);
+    // Before the departure the window can end no later than confirm + W after the pulse.
+    CHECK(d.window_end_ms == at(4000u + 13500u + 97000u));
+
+    reeds(&m, 13000, false, false);
+    d = door_model_snapshot(&m);
+    CHECK(d.state == GATE_STATE_OPENING);
+    CHECK(!d.awaiting_departure);
+    CHECK(d.departures == 1u);
+    CHECK(d.window_end_ms == at(13000u + 97000u));
+    CHECK(d.depart_ms == 9000u);
+}
+
+static void test_pulse_from_open_is_closing_at_once(void)
+{
+    door_model_t m;
+    start(&m, false, true);
+    (void)tick(&m, 3000);
+
+    door_model_on_pulse(&m, at(4000));
+    door_snapshot_t d = door_model_snapshot(&m);
+    CHECK(d.state == GATE_STATE_CLOSING);
+    CHECK(d.awaiting_departure);
+
+    reeds(&m, 6000, false, false);
+    d = door_model_snapshot(&m);
+    CHECK(d.state == GATE_STATE_CLOSING);
+    CHECK(!d.awaiting_departure);
+    CHECK(d.departures == 1u);
+    CHECK(d.window_end_ms == at(6000u + 97000u));
+    CHECK(d.depart_ms == 2000u);
+}
+
+static void test_no_departure_within_confirm_returns_to_closed(void)
+{
+    door_model_t m;
+    start(&m, true, false);
+    (void)tick(&m, 3000);
+    door_model_on_pulse(&m, at(4000));
+
+    door_snapshot_t d = tick(&m, 17490);
+    CHECK(d.state == GATE_STATE_OPENING);
+    CHECK(d.awaiting_departure);
+
+    d = tick(&m, 17500);
+    CHECK(d.state == GATE_STATE_CLOSED);
+    CHECK(d.settled);
+    CHECK(!d.awaiting_departure);
+    CHECK(d.departures == 0u);
+    CHECK(d.depart_ms == 0u);
+
+    // The same from the open reed.
+    start(&m, false, true);
+    (void)tick(&m, 3000);
+    door_model_on_pulse(&m, at(4000));
+    d = tick(&m, 17500);
+    CHECK(d.state == GATE_STATE_OPEN);
+    CHECK(d.settled);
+}
+
+static void test_remote_departure_is_opening_until_the_window(void)
+{
+    door_model_t m;
+    start(&m, true, false);
+    reeds(&m, 5000, false, false);
+    door_snapshot_t d = door_model_snapshot(&m);
+    CHECK(d.state == GATE_STATE_OPENING);
+    CHECK(!d.awaiting_departure);
+    CHECK(d.departures == 1u);
+    CHECK(d.window_end_ms == at(102000));
+    CHECK(d.depart_ms == 0u);
+
+    d = tick(&m, 101990);
+    CHECK(d.state == GATE_STATE_OPENING);
+    d = tick(&m, 102000);
+    CHECK(d.state == GATE_STATE_PARTIAL);
+
+    start(&m, false, true);
+    reeds(&m, 5000, false, false);
+    CHECK(door_model_snapshot(&m).state == GATE_STATE_CLOSING);
+    CHECK(tick(&m, 102000).state == GATE_STATE_PARTIAL);
+}
+
+static void test_arrival_at_open_is_open_and_measures_travel(void)
+{
+    door_model_t m;
+    start(&m, true, false);
+    reeds(&m, 5000, false, false);
+    reeds(&m, 35000, false, true);
+    door_snapshot_t d = door_model_snapshot(&m);
+    CHECK(d.state == GATE_STATE_OPEN);
+    CHECK(!d.settled);
+    CHECK(d.open_travel_ms == 30000u);
+    CHECK(d.close_travel_ms == 0u);
+    CHECK(d.travels == 1u);
+
+    reeds(&m, 40000, false, false);
+    CHECK(door_model_snapshot(&m).departures == 2u);
+    reeds(&m, 76000, true, false);
+    d = door_model_snapshot(&m);
+    CHECK(d.state == GATE_STATE_CLOSED);
+    CHECK(d.close_travel_ms == 36000u);
+    CHECK(d.open_travel_ms == 30000u);
+    CHECK(d.travels == 2u);
+}
+
+static void test_return_to_the_same_reed_counts_as_arrival(void)
+{
+    door_model_t m;
+    start(&m, true, false);
+    reeds(&m, 5000, false, false);
+    reeds(&m, 35000, false, true);
+
+    reeds(&m, 40000, false, false);
+    CHECK(door_model_snapshot(&m).state == GATE_STATE_CLOSING);
+    reeds(&m, 50000, false, true);
+    door_snapshot_t d = door_model_snapshot(&m);
+    CHECK(d.state == GATE_STATE_OPEN);
+    CHECK(!d.settled);
+    CHECK(d.travels == 1u);
+    CHECK(d.open_travel_ms == 30000u);
+    CHECK(d.close_travel_ms == 0u);
+    CHECK(!tick(&m, 52990).settled);
+    CHECK(tick(&m, 53000).settled);
+}
+
+static void test_pulse_from_partial_is_moving_with_window_from_pulse(void)
+{
+    door_model_t m;
+    start(&m, true, false);
+    reeds(&m, 5000, false, false);
+    CHECK(tick(&m, 102000).state == GATE_STATE_PARTIAL);
+
+    door_model_on_pulse(&m, at(110000));
+    door_snapshot_t d = door_model_snapshot(&m);
+    CHECK(d.state == GATE_STATE_MOVING);
+    CHECK(!d.awaiting_departure);
+    CHECK(d.window_end_ms == at(207000));
+    CHECK(d.departures == 1u);
+    CHECK(tick(&m, 206990).state == GATE_STATE_MOVING);
+    CHECK(tick(&m, 207000).state == GATE_STATE_PARTIAL);
+
+    // An arrival after a stop between the reeds is not a reed-to-reed travel.
+    door_model_on_pulse(&m, at(210000));
+    reeds(&m, 240000, false, true);
+    d = door_model_snapshot(&m);
+    CHECK(d.state == GATE_STATE_OPEN);
+    CHECK(d.travels == 0u);
+    CHECK(d.open_travel_ms == 0u);
+}
+
+static void test_start_between_reeds_is_moving_then_partial(void)
+{
+    door_model_t m;
+    start(&m, false, false);
+    door_snapshot_t d = door_model_snapshot(&m);
+    CHECK(d.state == GATE_STATE_MOVING);
+    CHECK(d.window_end_ms == at(97000));
+    CHECK(tick(&m, 96990).state == GATE_STATE_MOVING);
+    d = tick(&m, 97000);
+    CHECK(d.state == GATE_STATE_PARTIAL);
+    CHECK(d.departures == 0u);
+}
+
+static void test_both_reeds_shorter_than_fault_is_moving(void)
+{
+    door_model_t m;
+    start(&m, true, false);
+    (void)tick(&m, 3000);
+    reeds(&m, 4000, true, true);
+    CHECK(door_model_snapshot(&m).state == GATE_STATE_MOVING);
+    CHECK(tick(&m, 4990).state == GATE_STATE_MOVING);
+
+    reeds(&m, 4990, true, false);
+    door_snapshot_t d = door_model_snapshot(&m);
+    CHECK(d.state == GATE_STATE_CLOSED);
+    CHECK(!d.settled);
+    CHECK(d.departures == 0u);
+    CHECK(!tick(&m, 7980).settled);
+    CHECK(tick(&m, 7990).settled);
+
+    // Leaving both for the space between the reeds: moving, the window from that moment.
+    reeds(&m, 10000, true, true);
+    reeds(&m, 10500, false, false);
+    d = door_model_snapshot(&m);
+    CHECK(d.state == GATE_STATE_MOVING);
+    CHECK(d.window_end_ms == at(10500u + 97000u));
+    CHECK(tick(&m, 107500).state == GATE_STATE_PARTIAL);
+}
+
+static void test_both_reeds_for_fault_ms_is_fault(void)
+{
+    door_model_t m;
+    start(&m, true, false);
+    reeds(&m, 4000, true, true);
+    CHECK(tick(&m, 4990).state == GATE_STATE_MOVING);
+    door_snapshot_t d = tick(&m, 5000);
+    CHECK(d.state == GATE_STATE_FAULT);
+    CHECK(!d.settled);
+
+    door_model_on_pulse(&m, at(6000));
+    d = tick(&m, 6010);
+    CHECK(d.state == GATE_STATE_FAULT);
+    CHECK(!d.awaiting_departure);
+
+    // Both closed at the first levels.
+    start(&m, true, true);
+    CHECK(door_model_snapshot(&m).state == GATE_STATE_MOVING);
+    CHECK(tick(&m, 1000).state == GATE_STATE_FAULT);
+}
+
+static void test_fault_clears_by_levels_without_unknown(void)
+{
+    door_model_t m;
+    start(&m, true, true);
+    CHECK(tick(&m, 1000).state == GATE_STATE_FAULT);
+
+    reeds(&m, 2000, true, false);
+    CHECK(tick(&m, 2990).state == GATE_STATE_FAULT);
+    door_snapshot_t d = tick(&m, 3000);
+    CHECK(d.state == GATE_STATE_CLOSED);
+    CHECK(!d.settled);
+    CHECK(!tick(&m, 5990).settled);
+    CHECK(tick(&m, 6000).settled);
+
+    // Between the reeds; both closed again restarts the exit time.
+    start(&m, true, true);
+    CHECK(tick(&m, 1000).state == GATE_STATE_FAULT);
+    reeds(&m, 2000, false, false);
+    reeds(&m, 2500, true, true);
+    reeds(&m, 2600, false, false);
+    CHECK(tick(&m, 3590).state == GATE_STATE_FAULT);
+    d = tick(&m, 3600);
+    CHECK(d.state == GATE_STATE_MOVING);
+    CHECK(d.window_end_ms == at(3600u + 97000u));
+}
+
+static void test_fault_clears_only_when_one_reed_stays_open(void)
+{
+    // The open reed opens at 2000 and closes at 2500, when the closed reed opens: neither reed has been
+    // open for DOOR_FAULT_MS until 3500.
+    door_model_t m;
+    start(&m, true, true);
+    CHECK(tick(&m, 1000).state == GATE_STATE_FAULT);
+    reeds(&m, 2000, true, false);
+    reeds(&m, 2500, false, true);
+    CHECK(tick(&m, 3490).state == GATE_STATE_FAULT);
+    door_snapshot_t d = tick(&m, 3500);
+    CHECK(d.state == GATE_STATE_OPEN);
+    CHECK(!d.settled);
+
+    // The open reed stays open from 2000 while the closed reed opens at 2500: the exit counts from 2000.
+    start(&m, true, true);
+    CHECK(tick(&m, 1000).state == GATE_STATE_FAULT);
+    reeds(&m, 2000, true, false);
+    reeds(&m, 2500, false, false);
+    CHECK(tick(&m, 2990).state == GATE_STATE_FAULT);
+    d = tick(&m, 3000);
+    CHECK(d.state == GATE_STATE_MOVING);
+    CHECK(d.window_end_ms == at(3000u + 97000u));
+}
+
+static void test_window_follows_settings(void)
+{
+    door_model_t m;
+    const gate_settings_t fast = {5, 5, 0};
+    door_model_init(&m, &fast, at(0));
+    reeds(&m, 0, true, false);
+    reeds(&m, 1000, false, false);
+    CHECK(door_model_snapshot(&m).window_end_ms == at(1000u + 17000u));
+
+    const gate_settings_t slow = {90, 90, 10};
+    door_model_init(&m, &slow, at(0));
+    reeds(&m, 0, true, false);
+    reeds(&m, 1000, false, false);
+    CHECK(door_model_snapshot(&m).window_end_ms == at(1000u + 241000u));
+}
+
+static void test_confirm_follows_settings(void)
+{
+    // (5, 5, 0): confirm is 500 + 0 + 3000 ms.
+    door_model_t m;
+    const gate_settings_t fast = {5, 5, 0};
+    door_model_init(&m, &fast, at(0));
+    reeds(&m, 0, true, false);
+    door_model_on_pulse(&m, at(4000));
+    CHECK(tick(&m, 7490).state == GATE_STATE_OPENING);
+    CHECK(tick(&m, 7500).state == GATE_STATE_CLOSED);
+}
+
+static void test_settings_change_applies_from_next_motion(void)
+{
+    door_model_t m;
+    start(&m, true, false);
+    reeds(&m, 5000, false, false);
+    CHECK(door_model_snapshot(&m).window_end_ms == at(102000));
+
+    const gate_settings_t fast = {5, 5, 0};
+    door_model_set_settings(&m, &fast);
+    door_snapshot_t d = tick(&m, 22000);
+    CHECK(d.state == GATE_STATE_OPENING);
+    CHECK(d.window_end_ms == at(102000));
+
+    reeds(&m, 35000, false, true);
+    reeds(&m, 40000, false, false);
+    CHECK(door_model_snapshot(&m).window_end_ms == at(40000u + 17000u));
+}
+
+static void test_at_rest(void)
+{
+    static const struct {
+        gate_state_t state;
+        bool settled;
+        bool at_rest;
+    } cases[] = {
+        {GATE_STATE_CLOSED, true, true},     {GATE_STATE_CLOSED, false, false},
+        {GATE_STATE_OPEN, true, true},       {GATE_STATE_OPEN, false, false},
+        {GATE_STATE_PARTIAL, false, true},   {GATE_STATE_UNKNOWN, false, false},
+        {GATE_STATE_OPENING, false, false},  {GATE_STATE_CLOSING, false, false},
+        {GATE_STATE_MOVING, false, false},   {GATE_STATE_FAULT, false, false},
+    };
+    for (unsigned i = 0; i < sizeof cases / sizeof cases[0]; i++) {
+        door_snapshot_t d = {0};
+        d.state = cases[i].state;
+        d.settled = cases[i].settled;
+        CHECK(door_snapshot_at_rest(&d) == cases[i].at_rest);
+    }
+
+    // The same through the model.
+    door_model_t m;
+    start(&m, true, false);
+    door_snapshot_t d = door_model_snapshot(&m);
+    CHECK(!door_snapshot_at_rest(&d));
+    d = tick(&m, 3000);
+    CHECK(door_snapshot_at_rest(&d));
+}
+
+int main(void)
+{
+    const uint32_t starts[2] = {0u, UINT32_MAX - 3000u};
+    for (unsigned i = 0; i < 2u; i++) {
+        g_t0 = starts[i];
+        RUN_TEST(test_unknown_until_first_levels);
+        RUN_TEST(test_end_position_published_before_settle);
+        RUN_TEST(test_pulse_from_closed_is_opening_at_once);
+        RUN_TEST(test_pulse_from_open_is_closing_at_once);
+        RUN_TEST(test_no_departure_within_confirm_returns_to_closed);
+        RUN_TEST(test_remote_departure_is_opening_until_the_window);
+        RUN_TEST(test_arrival_at_open_is_open_and_measures_travel);
+        RUN_TEST(test_return_to_the_same_reed_counts_as_arrival);
+        RUN_TEST(test_pulse_from_partial_is_moving_with_window_from_pulse);
+        RUN_TEST(test_start_between_reeds_is_moving_then_partial);
+        RUN_TEST(test_both_reeds_shorter_than_fault_is_moving);
+        RUN_TEST(test_both_reeds_for_fault_ms_is_fault);
+        RUN_TEST(test_fault_clears_by_levels_without_unknown);
+        RUN_TEST(test_fault_clears_only_when_one_reed_stays_open);
+        RUN_TEST(test_window_follows_settings);
+        RUN_TEST(test_confirm_follows_settings);
+        RUN_TEST(test_settings_change_applies_from_next_motion);
+        RUN_TEST(test_at_rest);
+    }
+    return MINITEST_RESULT();
+}
