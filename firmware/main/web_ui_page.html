@@ -388,7 +388,7 @@ $('demo').addEventListener('click', async event => {
   try {
     await post(`/api/demo/${button.dataset.demo}`);
     note.textContent = '';
-    restartLoop();
+    pollNow();
   } catch (error) {
     note.className = 'msg err';
     note.textContent = error instanceof HttpError ? 'Устройство отклонило действие.' : 'Нет связи с устройством.';
@@ -551,7 +551,7 @@ form.addEventListener('submit', async event => {
     await loadSettings();
     fillForm(settingsLoaded);
     note.textContent = 'Настройки сохранены. Новые значения действуют со следующего движения ворот.';
-    restartLoop();
+    pollNow();
   } catch (error) {
     note.className = 'msg err';
     note.textContent = error instanceof HttpError
@@ -583,20 +583,41 @@ async function cycle() {
   await syncLog();
 }
 
-let loopId = 0;
-async function loop(id) {
-  while (id === loopId && !document.hidden) {
-    let delay = POLL_MS;
-    try {
-      await cycle();
-    } catch (error) {
-      drawOffline(error);
-      delay = RETRY_MS;
+// One loop, one cycle at a time: two cycles would read the same log cursor and show the same records twice.
+// pollNow never starts a second cycle: it cuts the running pause short, or asks for another cycle right after
+// the one in progress, whose answers may predate the change that called it.
+let running = false;
+let again = false;
+let wake = null;   // ends the pause of the running loop early
+const pause = ms => new Promise(resolve => {
+  const timer = setTimeout(resolve, ms);
+  wake = () => { clearTimeout(timer); resolve(); };
+});
+async function loop() {
+  running = true;
+  try {
+    while (!document.hidden) {
+      let delay = POLL_MS;
+      again = false;
+      try {
+        await cycle();
+      } catch (error) {
+        drawOffline(error);
+        delay = RETRY_MS;
+      }
+      if (again) continue;
+      await pause(delay);
+      wake = null;
     }
-    await sleep(delay);
+  } finally {
+    running = false;
   }
 }
-function restartLoop() { loop(++loopId); }
-document.addEventListener('visibilitychange', restartLoop);
-restartLoop();
+function pollNow() {
+  if (!running) { loop(); return; }
+  again = true;
+  if (wake !== null) wake();
+}
+document.addEventListener('visibilitychange', pollNow);
+pollNow();
 </script></body></html>
