@@ -8,10 +8,11 @@
 
 #include "gate_settings.h"
 
-// Needs nvs_flash_init() done. Reads NVS "gate_settings"/"v1". When the blob is missing, of another size or
+// Needs nvs_flash_init() done. Reads NVS "gate_settings"/"v1" ("gate_demo"/"v1" in the demo build, so demo
+// and production values never mix on one device). When the blob is missing, of another size or
 // fails gate_settings_validate, the settings are the defaults of this build (settings_store_defaults) and
-// EVENT_SETTINGS_DEFAULTED goes to the event log; outside the demo build the defaults are also written, so
-// the next start finds them. Then counts this start and stores it with esp_reset_reason() in NVS "gate_boot",
+// EVENT_SETTINGS_DEFAULTED goes to the event log; the defaults are also written, so the next start finds
+// them. Then counts this start and stores it with esp_reset_reason() in NVS "gate_boot",
 // and logs the start number with ESP_LOGW. A failed NVS access is logged and does not fail the start: the
 // settings stay usable from RAM. Returns an error only when the module cannot work at all.
 [[nodiscard]] esp_err_t settings_store_init();

@@ -15,7 +15,13 @@ namespace {
 
 const char *const TAG = "settings";
 
+// The demo build has its own namespace: its short travel times (15, 15, 2 s) must never reach a production
+// build flashed later onto the same device, and saved production values must not reach the demo model.
+#if CONFIG_GATE_DEMO
+constexpr const char *settings_namespace = "gate_demo";
+#else
 constexpr const char *settings_namespace = "gate_settings";
+#endif
 constexpr const char *settings_key = "v1";
 constexpr const char *boot_namespace = "gate_boot";
 constexpr const char *boot_count_key = "count";
@@ -129,13 +135,11 @@ esp_err_t settings_store_init()
         settings_store_defaults(&settings);
         ESP_LOGW(TAG, "using default settings");
         event_store_add(EVENT_SETTINGS_DEFAULTED, 0);
-#if !CONFIG_GATE_DEMO
         // Stored, so the next start finds them and does not report the defaults again.
         const esp_err_t err = save_settings(settings);
         if (err != ESP_OK) {
             ESP_LOGE(TAG, "default settings not stored: %s", esp_err_to_name(err));
         }
-#endif
     }
     {
         const Lock lock;
