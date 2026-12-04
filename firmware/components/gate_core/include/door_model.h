@@ -9,6 +9,10 @@
 
 #include "gate_settings.h"
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 typedef enum {
     GATE_STATE_UNKNOWN,  /* no reed levels yet */
     GATE_STATE_CLOSED,   /* "closed" reed only, no pulse of ours waiting for a departure */
@@ -73,5 +77,9 @@ void door_model_tick(door_model_t *m, uint32_t now_ms);
 door_snapshot_t door_model_snapshot(const door_model_t *m);
 /* Settled CLOSED or OPEN, or PARTIAL: the only states a pulse may be given in. */
 bool door_snapshot_at_rest(const door_snapshot_t *s);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif /* DOOR_MODEL_H */

@@ -7,6 +7,10 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #define GATE_TRAVEL_MIN_S 5u
 #define GATE_TRAVEL_MAX_S 90u
 #define GATE_DELAY_MAX_S 10u
@@ -40,5 +44,9 @@ uint32_t gate_settings_max_wait_ms(const gate_settings_t *s);
 uint32_t gate_settings_max_command_ms(const gate_settings_t *s);
 /* True when a measured travel time exceeds the setting for that direction. */
 bool gate_settings_travel_over(const gate_settings_t *s, bool opening, uint32_t measured_ms);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif /* GATE_SETTINGS_H */

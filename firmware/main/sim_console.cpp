@@ -12,21 +12,53 @@ namespace {
 
 const char *const TAG = "sim_console";
 
-// A dropped command returns non-zero, which the console reports.
+// A dropped command prints why and returns non-zero, which the console reports too.
+int send_command(gate_cmd_t cmd)
+{
+    if (gate_task_command(cmd)) {
+        return 0;
+    }
+    if (gate_task_status().state == GATE_STATE_FAULT) {
+        std::printf("refused: the reed sensors are in FAULT\n");
+    } else {
+        std::printf("refused: the gate task did not take the command\n");
+    }
+    return 1;
+}
+
 int command_open(int, char **)
 {
-    return gate_task_command(GATE_CMD_OPEN) ? 0 : 1;
+    return send_command(GATE_CMD_OPEN);
 }
 
 int command_close(int, char **)
 {
-    return gate_task_command(GATE_CMD_CLOSE) ? 0 : 1;
+    return send_command(GATE_CMD_CLOSE);
 }
 
 int command_status(int, char **)
 {
-    const gate_status_t status = gate_task_status();
-    sim_console_report(status.state, status.busy, status.error);
+    sim_console_report(gate_task_status());
+    return 0;
+}
+
+// "?" until the filter has a level.
+const char *filtered_level(const web_reed_t &reed)
+{
+    if (!reed.known) {
+        return "?";
+    }
+    return reed.active ? "1" : "0";
+}
+
+// 1 = magnet near (reed closed). The levels are those of the gate task's last step.
+int command_reeds(int, char **)
+{
+    const web_gate_t page = gate_task_page_snapshot();
+    std::printf("reeds: closed raw=%d filtered=%s glitches=%u | open raw=%d filtered=%s glitches=%u | settled=%d\n",
+                page.closed.raw ? 1 : 0, filtered_level(page.closed),
+                static_cast<unsigned>(page.closed.glitches_per_min), page.open.raw ? 1 : 0,
+                filtered_level(page.open), static_cast<unsigned>(page.open.glitches_per_min), page.settled ? 1 : 0);
     return 0;
 }
 
@@ -53,16 +85,19 @@ struct command_entry {
 constexpr command_entry commands[] = {
     {"open", "Open the gate", command_open},
     {"close", "Close the gate", command_close},
-    {"status", "Print the gate state, busy flag and last command error", command_status},
+    {"status", "Print the gate state, busy flag, last command error and command target", command_status},
+    {"reeds", "Print the raw and filtered reed levels (1 = magnet near) and whether the end position settled",
+     command_reeds},
     {"hang", "Debug: hang the gate task with the relay on; expect a watchdog reset", command_hang},
     {"restart", "Debug: software reset of the device", command_restart},
 };
 
 }  // namespace
 
-void sim_console_report(gate_state_t state, bool busy, gate_error_t error)
+void sim_console_report(const gate_status_t &status)
 {
-    std::printf("gate: state=%s busy=%d error=%s\n", gate_state_name(state), busy ? 1 : 0, gate_error_name(error));
+    std::printf("gate: state=%s busy=%d error=%s target=%s\n", gate_state_name(status.state), status.busy ? 1 : 0,
+                gate_error_name(status.error), gate_target_name(status.target));
 }
 
 esp_err_t sim_console_start()

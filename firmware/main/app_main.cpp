@@ -11,8 +11,9 @@
 
 #include "board_config.h"
 #include "boot_button.h"
-#include "flash_in.h"
+#include "gate_settings.h"
 #include "gate_task.h"
+#include "reed_in.h"
 #include "relay_out.h"
 #include "status_led.h"
 
@@ -107,14 +108,16 @@ extern "C" void app_main()
     ESP_ERROR_CHECK(init_nvs());  // after relay_out_init: D1 is already driven low
     select_builtin_antenna();
 
-    ESP_ERROR_CHECK(flash_in_init());
+    ESP_ERROR_CHECK(reed_in_init());
+    gate_settings_t settings{};
+    gate_settings_defaults(&settings);
 #if CONFIG_GATE_SIM
-    ESP_ERROR_CHECK(gate_task_start(sim_console_report));
+    ESP_ERROR_CHECK(gate_task_start(sim_console_report, settings));
     status_led_set_network(true, true);
 #else
     // Matter first, so the gate task's first status already has the endpoint to go to.
     ESP_ERROR_CHECK(matter_app_start(gate_task_command));
-    ESP_ERROR_CHECK(gate_task_start(matter_app_publish));
+    ESP_ERROR_CHECK(gate_task_start(matter_app_publish, settings));
 #endif
     ESP_ERROR_CHECK(status_led_start());
     ESP_ERROR_CHECK(boot_button_start(short_press, factory_reset_with_signal));

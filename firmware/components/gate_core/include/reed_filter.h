@@ -8,6 +8,10 @@
 
 #include "gate_config.h"
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 /* Counter range 0..REED_FILTER_MAX: a level change takes REED_STABLE_MS of steady samples. */
 #define REED_FILTER_MAX (REED_STABLE_MS / GATE_STEP_MS)
 /* More deviations than this in a minute raise the "unstable reed switch" event. */
@@ -59,5 +63,9 @@ bool reed_glitch_add(reed_glitch_window_t *w, uint32_t now_ms);
 
 /* Deviations in the last 60 s. */
 uint16_t reed_glitch_count(reed_glitch_window_t *w, uint32_t now_ms);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif /* REED_FILTER_H */

@@ -1,6 +1,7 @@
 set(srcs
     "app_main.cpp"
     "boot_button.cpp"
+    "event_store.cpp"
     "gate_task.cpp"
     "status_led.cpp"
 )
@@ -8,11 +9,11 @@ set(srcs
 set(requires console esp_driver_gpio esp_driver_rmt esp_hal_wdt esp_hw_support esp_timer nvs_flash gate_core)
 
 # Kconfig values are known here in the normal pass, so sources may depend on them.
-# GATE_DEMO builds demo_gate.cpp in place of flash_in.cpp and relay_out.cpp (see demo_gate.h).
+# GATE_DEMO builds demo_gate.cpp in place of reed_in.cpp and relay_out.cpp (see demo_gate.h).
 if(CONFIG_GATE_DEMO)
     list(APPEND srcs "demo_gate.cpp")
 else()
-    list(APPEND srcs "flash_in.cpp" "relay_out.cpp")
+    list(APPEND srcs "reed_in.cpp" "relay_out.cpp")
 endif()
 if(CONFIG_GATE_SIM)
     list(APPEND srcs "sim_console.cpp")
