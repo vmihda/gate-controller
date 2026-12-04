@@ -115,6 +115,13 @@ static void run_bouncing_to(rig_t *r, uint32_t ms, bool on_closed_reed)
     }
 }
 
+// A settings change on the page reaches the model and the controller together, as in the gate task.
+static void set_settings(rig_t *r, const gate_settings_t *s)
+{
+    door_model_set_settings(&r->model, s);
+    gate_controller_set_settings(&r->ctrl, s);
+}
+
 static void command(rig_t *r, gate_cmd_t cmd)
 {
     gate_controller_command(&r->ctrl, cmd, at(r->now));
@@ -767,6 +774,84 @@ static void test_settings_change_does_not_change_the_running_command(void)
     CHECK(r.asked == 0);
 }
 
+// D raised from 2 s to 10 s while OPEN waits for the settle time: the confirmation time of the pulse comes
+// from the settings at the pulse (13500), not at the arrival (5500).
+static void test_confirmation_time_follows_settings_raised_before_the_pulse(void)
+{
+    const gate_settings_t short_delay = {.open_s = 30, .close_s = 30, .delay_s = 2};
+    gate_settings_t long_delay;
+    gate_settings_defaults(&long_delay);
+    CHECK(gate_settings_confirm_ms(&short_delay) == 5500u);
+    CHECK(gate_settings_confirm_ms(&long_delay) == CONFIRM_MS);
+
+    // The door leaves 8 s after the pulse, inside the new delay: the command goes on to success.
+    rig_t r;
+    rig_start(&r, true, false);
+    set_settings(&r, &short_delay);
+    command(&r, GATE_CMD_OPEN);  // arrives at 0
+    run_to(&r, 1000);
+    set_settings(&r, &long_delay);
+    run_to(&r, 3000);
+    CHECK(r.pulses == 1);
+    CHECK(r.last_pulse == 3000);
+    run_to(&r, 11000);
+    CHECK(busy(&r));
+    CHECK(error(&r) == GATE_ERR_NONE);
+    reeds(&r, false, false);
+    run_to(&r, 41000);
+    reeds(&r, false, true);
+    run_to(&r, 44010);
+    CHECK(!busy(&r));
+    CHECK(error(&r) == GATE_ERR_NONE);
+    CHECK(r.pulses == 1);
+
+    // The door does not leave: NO_CONFIRM at the pulse + 13500.
+    rig_start(&r, true, false);
+    set_settings(&r, &short_delay);
+    command(&r, GATE_CMD_OPEN);
+    run_to(&r, 1000);
+    set_settings(&r, &long_delay);
+    run_to(&r, 3000u + CONFIRM_MS - 10u);
+    CHECK(busy(&r));
+    run_to(&r, 3000u + CONFIRM_MS);
+    CHECK(!busy(&r));
+    CHECK(error(&r) == GATE_ERR_NO_CONFIRM);
+    CHECK(r.pulses == 1);
+}
+
+// D lowered from 10 s to 0 while OPEN waits: NO_CONFIRM at the pulse + 3500, when the model gives up the
+// pulse too; a remote departure after that is not taken as the command's own.
+static void test_confirmation_time_follows_settings_lowered_before_the_pulse(void)
+{
+    const gate_settings_t no_delay = {.open_s = 30, .close_s = 30, .delay_s = 0};
+    CHECK(gate_settings_confirm_ms(&no_delay) == 3500u);
+
+    rig_t r;
+    rig_start(&r, true, false);
+    command(&r, GATE_CMD_OPEN);  // arrives at 0 with the defaults
+    run_to(&r, 1000);
+    set_settings(&r, &no_delay);
+    run_to(&r, 3000);
+    CHECK(r.pulses == 1);
+    run_to(&r, 3000u + 3500u - 10u);
+    CHECK(busy(&r));
+    run_to(&r, 3000u + 3500u);
+    CHECK(door_model_snapshot(&r.model).state == GATE_STATE_CLOSED);
+    CHECK(!busy(&r));
+    CHECK(error(&r) == GATE_ERR_NO_CONFIRM);
+
+    // The remote opens the door inside the old confirmation time: still NO_CONFIRM, no success.
+    run_to(&r, 8000);
+    reeds(&r, false, false);
+    run_to(&r, 38000);
+    reeds(&r, false, true);
+    run_to(&r, 45000);
+    CHECK(door_model_snapshot(&r.model).state == GATE_STATE_OPEN);
+    CHECK(!busy(&r));
+    CHECK(error(&r) == GATE_ERR_NO_CONFIRM);
+    CHECK(r.pulses == 1);
+}
+
 static void test_alternating_commands_during_delay_give_one_pulse(void)
 {
     // The drive takes the pulse: one pulse until the door has settled on "open".
@@ -901,6 +986,8 @@ int main(void)
         RUN_TEST(test_replaced_command_after_its_pulse_waits_and_pulses_at_most_once);
         RUN_TEST(test_refused_pulse_is_retried_then_no_confirm);
         RUN_TEST(test_settings_change_does_not_change_the_running_command);
+        RUN_TEST(test_confirmation_time_follows_settings_raised_before_the_pulse);
+        RUN_TEST(test_confirmation_time_follows_settings_lowered_before_the_pulse);
         RUN_TEST(test_alternating_commands_during_delay_give_one_pulse);
         RUN_TEST(test_pulse_starts_keep_the_spacing);
         RUN_TEST(test_no_pulse_without_command);

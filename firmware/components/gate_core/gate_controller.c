@@ -71,6 +71,9 @@ static bool try_pulse(gate_controller_t *c, const door_snapshot_t *door, uint32_
     }
     run->pulses++;
     run->pulse_ms = now_ms;
+    /* The model times the departure from the settings at the pulse; the same time here keeps the two
+     * from disagreeing about whose departure it is. */
+    run->pulse_confirm_ms = gate_settings_confirm_ms(&c->settings);
     run->pulse_state = door->state;
     run->pulse_departures = door->departures;
     run->phase = door->state == GATE_STATE_PARTIAL ? GATE_PHASE_TRAVEL : GATE_PHASE_CONFIRM;
@@ -85,7 +88,7 @@ static bool step_wait(gate_controller_t *c, const door_snapshot_t *door, uint32_
     gate_command_run_t *run = &c->run;
     if (run->refused) {
         /* A pulse not started within the confirmation time of its first refusal. */
-        if (elapsed(now_ms, run->refused_ms) >= run->confirm_ms) {
+        if (elapsed(now_ms, run->refused_ms) >= run->start_confirm_ms) {
             finish(c, GATE_ERR_NO_CONFIRM);
             return false;
         }
@@ -109,7 +112,7 @@ static void step_confirm(gate_controller_t *c, const door_snapshot_t *door, uint
     gate_command_run_t *run = &c->run;
     if (door->departures != run->pulse_departures) {
         run->phase = GATE_PHASE_TRAVEL;
-    } else if (elapsed(now_ms, run->pulse_ms) >= run->confirm_ms) {
+    } else if (elapsed(now_ms, run->pulse_ms) >= run->pulse_confirm_ms) {
         finish(c, GATE_ERR_NO_CONFIRM);
     }
 }
@@ -155,7 +158,7 @@ void gate_controller_command(gate_controller_t *c, gate_cmd_t cmd, uint32_t now_
         .cmd = cmd,
         .phase = GATE_PHASE_WAIT,
         .arrival_ms = now_ms,
-        .confirm_ms = gate_settings_confirm_ms(&c->settings),
+        .start_confirm_ms = gate_settings_confirm_ms(&c->settings),
         .max_wait_ms = gate_settings_max_wait_ms(&c->settings),
         .max_command_ms = gate_settings_max_command_ms(&c->settings),
     };

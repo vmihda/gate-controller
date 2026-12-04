@@ -40,18 +40,20 @@ typedef enum {
     GATE_PHASE_TRAVEL    /* left the reed, or pulsed from PARTIAL: waits for a settled end position or PARTIAL */
 } gate_phase_t;
 
-/* The running command. Its time limits come from the settings at its arrival. */
+/* The running command. Its time limits come from the settings at its arrival, except the confirmation
+ * time of its pulse, which comes from the settings at the pulse, as in door_model. */
 typedef struct gate_command_run {
     gate_cmd_t cmd;
     gate_phase_t phase;
     uint32_t arrival_ms;
-    uint32_t confirm_ms;        /* confirmation time */
+    uint32_t start_confirm_ms;  /* longest time to start a refused pulse, from the first refusal */
     uint32_t max_wait_ms;       /* longest wait for the door to stand, from the arrival */
     uint32_t max_command_ms;    /* longest command, from the arrival */
     uint8_t pulses;             /* started by this command, at most GATE_MAX_PULSES */
     bool refused;               /* the relay refused the pulse; refused_ms is the first refusal */
     uint32_t refused_ms;
     uint32_t pulse_ms;          /* start of the pulse */
+    uint32_t pulse_confirm_ms;  /* confirmation time of the pulse, from the settings at the pulse */
     gate_state_t pulse_state;   /* the door state at the pulse */
     uint32_t pulse_departures;  /* the door's departure counter at the pulse */
 } gate_command_run_t;
