@@ -16,6 +16,10 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 /* What an SBS pulse does during the pre-move delay (and the pause before a reversal). */
 typedef enum {
     LG_DELAY_PULSE_IGNORED,    /* the pending start goes on */
@@ -166,5 +170,9 @@ int32_t lg_sim_position_permille(const lg_sim_t *s);
  * Not the auto-close pause, where the leaf stands open. */
 bool lg_sim_moving(const lg_sim_t *s);
 lg_sim_oracle_t lg_sim_oracle(const lg_sim_t *s);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif /* LG_SIM_H */

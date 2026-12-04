@@ -119,7 +119,11 @@ extern "C" void app_main()
 
     ESP_ERROR_CHECK(reed_in_init());
     gate_settings_t settings{};
+#if CONFIG_GATE_DEMO
+    gate_settings_demo_defaults(&settings);  // the same values the model of demo_gate starts with
+#else
     gate_settings_defaults(&settings);
+#endif
 #if CONFIG_GATE_SIM
     ESP_ERROR_CHECK(gate_task_start(sim_console_report, settings));
     status_led_set_network(true, true);

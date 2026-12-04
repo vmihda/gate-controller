@@ -7,8 +7,11 @@
 #include <freertos/FreeRTOS.h>
 
 #include "clock_ms.h"
-#include "flash_in.h"
-#include "nice_sim.h"
+#include "gate_config.h"
+#include "gate_settings.h"
+#include "lg_sim.h"
+#include "pulse_spacing.h"
+#include "reed_in.h"
 #include "relay_out.h"
 
 namespace {
@@ -16,107 +19,76 @@ namespace {
 const char *const TAG = "demo_gate";
 
 constexpr uint32_t wall_press_ms = 200;
+// The longest pulse relay_out accepts: one RMT symbol half, 0x7FFF ticks of 25 us.
+constexpr uint32_t max_pulse_ms = 819;
 
-// The model is advanced by whoever calls in: the gate task every 10 ms, the button task on a press. Each
-// call reads the clock inside the lock, so the model never sees time go backwards.
+// The model is advanced by whoever calls in: the gate task every 10 ms, the button and console tasks on an
+// event. Each call reads the clock inside the lock, so the model never sees time go backwards.
 portMUX_TYPE s_lock = portMUX_INITIALIZER_UNLOCKED;
-nice_sim_t s_sim{};
-bool s_contact_closed = false;  // the Step-by-step input, from the relay pulse or the wall button
+lg_sim_t s_sim{};
+pulse_spacing_t s_spacing{};
+bool s_contact_closed = false;  // the SBS input, from the relay pulse or the wall button
 uint32_t s_contact_since_ms = 0;
 uint32_t s_contact_hold_ms = 0;
-bool s_reported_lit = false;  // the FLASH level last handed to the gate task
+
+// Holds s_lock for its scope.
+class critical_section {
+public:
+    critical_section() { taskENTER_CRITICAL(&s_lock); }
+    ~critical_section() { taskEXIT_CRITICAL(&s_lock); }
+    critical_section(const critical_section &) = delete;
+    critical_section &operator=(const critical_section &) = delete;
+};
 
 // Under s_lock: releases the contact once its hold time is over, then moves the model to now.
 uint32_t advance()
 {
     const uint32_t now_ms = clock_ms();
     if (s_contact_closed && now_ms - s_contact_since_ms >= s_contact_hold_ms) {
-        nice_sim_set_pp(&s_sim, false, now_ms);
+        lg_sim_set_sbs(&s_sim, false, now_ms);
         s_contact_closed = false;
     }
-    nice_sim_tick(&s_sim, now_ms);
+    lg_sim_tick(&s_sim, now_ms);
     return now_ms;
 }
 
+// False when the contact is already closed.
 bool close_contact(uint32_t hold_ms)
 {
-    taskENTER_CRITICAL(&s_lock);
+    const critical_section lock;
     const uint32_t now_ms = advance();
-    const bool accepted = !s_contact_closed;
-    if (accepted) {
-        nice_sim_set_pp(&s_sim, true, now_ms);
-        s_contact_closed = true;
-        s_contact_since_ms = now_ms;
-        s_contact_hold_ms = hold_ms;
+    if (s_contact_closed) {
+        return false;
     }
-    taskEXIT_CRITICAL(&s_lock);
-    return accepted;
-}
-
-// Under s_lock: the FLASH level now, taken as handed to the gate task.
-bool report_level(uint32_t now_ms)
-{
-    s_reported_lit = nice_sim_flash(&s_sim, now_ms);
-    return s_reported_lit;
+    lg_sim_set_sbs(&s_sim, true, now_ms);
+    s_contact_closed = true;
+    s_contact_since_ms = now_ms;
+    s_contact_hold_ms = hold_ms;
+    return true;
 }
 
 }  // namespace
 
-// --- flash_in.h on the model ---
-
-esp_err_t flash_in_init()
-{
-    const nice_sim_config_t config = {.travel_ms = NICE_SIM_DEFAULT_TRAVEL_MS, .chop_hz = 0, .chop_duty_pct = 0};
-    taskENTER_CRITICAL(&s_lock);
-    const uint32_t now_ms = clock_ms();
-    nice_sim_init(&s_sim, &config, now_ms);
-    report_level(now_ms);
-    taskEXIT_CRITICAL(&s_lock);
-    ESP_LOGW(TAG, "demo build: the gate is simulated, no relay output and no FLASH input");
-    return ESP_OK;
-}
-
-bool flash_in_is_lit()
-{
-    taskENTER_CRITICAL(&s_lock);
-    const bool lit = report_level(advance());
-    taskEXIT_CRITICAL(&s_lock);
-    return lit;
-}
-
-// The model without chopping changes FLASH at most once per blink half-period (200 ms or more), and the gate
-// task asks every 10 ms, so one edge per call is enough. Its time is the time of the call.
-bool flash_in_take_edge(flash_edge_t *edge)
-{
-    taskENTER_CRITICAL(&s_lock);
-    const uint32_t now_ms = advance();
-    const bool was_lit = s_reported_lit;
-    const bool lit = report_level(now_ms);
-    taskEXIT_CRITICAL(&s_lock);
-    if (lit == was_lit) {
-        return false;
-    }
-    *edge = {.lit = lit, .at_ms = now_ms};
-    return true;
-}
-
-bool flash_in_take_overflow()
-{
-    return false;
-}
-
-void flash_in_discard_edges()
-{
-    taskENTER_CRITICAL(&s_lock);
-    report_level(advance());
-    taskEXIT_CRITICAL(&s_lock);
-}
-
 // --- relay_out.h on the model ---
 
+// The first init in app_main, so the model starts here: closed, with the demo travel times and delay.
 esp_err_t relay_out_init()
 {
-    return ESP_OK;  // no relay output in the demo build
+    gate_settings_t settings{};
+    gate_settings_demo_defaults(&settings);
+    lg_sim_config_t config{};
+    lg_sim_default_config(&config);
+    config.open_ms = uint32_t{settings.open_s} * 1000u;
+    config.close_ms = uint32_t{settings.close_s} * 1000u;
+    config.delay_ms = uint32_t{settings.delay_s} * 1000u;
+
+    const critical_section lock;
+    const uint32_t now_ms = clock_ms();
+    lg_sim_init(&s_sim, &config, 0, now_ms);
+    pulse_spacing_init(&s_spacing);
+    s_contact_closed = false;
+    ESP_LOGW(TAG, "demo build: the gate is simulated, no relay output and no reed inputs");
+    return ESP_OK;
 }
 
 // Same 1 s task watchdog subscription as relay_out (sdkconfig.defaults); there is no relay, so no RTC
@@ -131,17 +103,75 @@ void relay_out_feed_watchdogs()
     esp_task_wdt_reset();
 }
 
-// Refusals like relay_out's: no zero-length pulse, none while one is active, none long enough to reach
-// the model's "always open" mark. The start-to-start spacing check of relay_out is not repeated here; the
-// controller already spaces its pulses.
+// Refusals like relay_out's: no zero-length or overlong pulse, none while the contact is closed, none
+// less than GATE_PULSE_SPACING_MS after the start of the previous one.
 bool relay_out_pulse(uint32_t ms)
 {
-    return ms > 0 && ms < NICE_SIM_ALWAYS_OPEN_MS && close_contact(ms);
+    if (ms == 0 || ms > max_pulse_ms) {
+        return false;
+    }
+    if (!pulse_spacing_allows(&s_spacing, clock_ms())) {
+        return false;
+    }
+    if (!close_contact(ms)) {
+        return false;
+    }
+    pulse_spacing_started(&s_spacing, clock_ms());
+    return true;
 }
+
+// --- reed_in.h on the model ---
+
+esp_err_t reed_in_init()
+{
+    return ESP_OK;  // no reed inputs in the demo build; the model is started by relay_out_init
+}
+
+reed_levels reed_in_read()
+{
+    const critical_section lock;
+    advance();
+    return {lg_sim_reed_closed(&s_sim), lg_sim_reed_open(&s_sim)};
+}
+
+// --- demo_gate.h ---
 
 void demo_gate_press_wall_button()
 {
     if (!close_contact(wall_press_ms)) {
         ESP_LOGW(TAG, "wall button: the contact is already closed");
     }
+}
+
+void demo_gate_obstacle()
+{
+    const critical_section lock;
+    lg_sim_obstacle(&s_sim, advance());
+}
+
+void demo_gate_set_photocell(bool blocked)
+{
+    const critical_section lock;
+    lg_sim_set_photocell(&s_sim, blocked, advance());
+}
+
+void demo_gate_set_stop_input(bool active)
+{
+    const critical_section lock;
+    lg_sim_set_stop_input(&s_sim, active, advance());
+}
+
+void demo_gate_set_reed_fault(lg_reed_fault_t fault)
+{
+    const critical_section lock;
+    lg_sim_set_reed_fault(&s_sim, fault);
+}
+
+web_demo_t demo_gate_state()
+{
+    const critical_section lock;
+    advance();
+    return {.photocell = s_sim.photocell_blocked,
+            .stop_input = s_sim.stop_active,
+            .reed_fault = static_cast<uint8_t>(s_sim.reed_fault)};
 }
