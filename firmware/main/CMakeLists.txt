@@ -19,14 +19,14 @@ endif()
 if(CONFIG_GATE_SIM)
     list(APPEND srcs "sim_console.cpp")
 else()
-    list(APPEND srcs "matter_app.cpp" "setup_code.cpp")
+    list(APPEND srcs "matter_app.cpp" "setup_code.cpp" "web_ui.cpp")
 endif()
 
 # REQUIRES are expanded before sdkconfig is loaded, so they follow the build property set by the
 # project CMakeLists.txt instead of a Kconfig option.
 idf_build_get_property(gate_with_matter GATE_WITH_MATTER)
 if(gate_with_matter)
-    list(APPEND requires esp_matter esp_netif esp_wifi lg_core)
+    list(APPEND requires esp_app_format esp_http_server esp_matter esp_netif esp_wifi lg_core mbedtls)
 endif()
 
 idf_component_register(

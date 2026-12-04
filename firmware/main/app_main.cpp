@@ -26,6 +26,7 @@
 #include "sim_console.h"
 #else
 #include "matter_app.h"
+#include "web_ui.h"
 #endif
 #if CONFIG_GATE_DEMO
 #include "demo_gate.h"
@@ -78,6 +79,14 @@ void apply_device_name()
     esp_netif_t *netif = esp_netif_get_handle_from_ifkey("WIFI_STA_DEF");
     if (netif == nullptr || esp_netif_set_hostname(netif, CONFIG_GATE_DEVICE_NAME) != ESP_OK) {
         ESP_LOGW(TAG, "could not set the network name");
+    }
+}
+
+// A service that does not start must not stop the gate, the LED or the BOOT button.
+void log_if_failed(const char *name, esp_err_t err)
+{
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "%s did not start: %s", name, esp_err_to_name(err));
     }
 }
 #endif
@@ -152,5 +161,8 @@ extern "C" void app_main()
     ESP_ERROR_CHECK(boot_button_start(short_press, factory_reset_with_signal));
 #if CONFIG_GATE_SIM
     ESP_ERROR_CHECK(sim_console_start());
+#else
+    // Last: the page reads the gate task's snapshot and the settings store.
+    log_if_failed("device page", web_ui_start());
 #endif
 }
