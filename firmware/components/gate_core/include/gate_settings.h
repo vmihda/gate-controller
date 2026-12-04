@@ -32,9 +32,11 @@ bool gate_settings_from_form(const char *body, gate_settings_t *out);
 uint32_t gate_settings_window_ms(const gate_settings_t *s);
 /* Time to confirm that the door left its end position: GATE_PULSE_MS + D + DOOR_DEPART_MARGIN_MS. */
 uint32_t gate_settings_confirm_ms(const gate_settings_t *s);
-/* Longest wait after a pulse: confirm + W + DOOR_END_SETTLE_MS. */
+/* Settle time on an end reed: DOOR_END_SETTLE_MS + D + DOOR_REVERSE_MARGIN_MS. */
+uint32_t gate_settings_end_settle_ms(const gate_settings_t *s);
+/* Longest wait before a pulse: confirm + W + the end settle. */
 uint32_t gate_settings_max_wait_ms(const gate_settings_t *s);
-/* Longest command: max wait + 2 x confirm + W + DOOR_END_SETTLE_MS. */
+/* Longest command: max wait + 2 x confirm + W + the end settle. */
 uint32_t gate_settings_max_command_ms(const gate_settings_t *s);
 /* True when a measured travel time exceeds the setting for that direction. */
 bool gate_settings_travel_over(const gate_settings_t *s, bool opening, uint32_t measured_ms);

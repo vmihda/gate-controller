@@ -181,10 +181,11 @@ static void test_windows_by_formula(void)
     gate_settings_t demo;
     gate_settings_demo_defaults(&demo);
     const window_case_t cases[] = {
-        {{30, 30, 10}, 97000u, 13500u, 113500u, 240500u},
-        {{5, 5, 0}, 17000u, 3500u, 23500u, 50500u},
-        {{90, 90, 10}, 241000u, 13500u, 257500u, 528500u},
-        {demo, 45000u, 5500u, 53500u, 112500u},
+        /* The settle on an end reed: 3 s + D + 2 s. */
+        {{30, 30, 10}, 97000u, 13500u, 125500u, 264500u},
+        {{5, 5, 0}, 17000u, 3500u, 25500u, 54500u},
+        {{90, 90, 10}, 241000u, 13500u, 269500u, 552500u},
+        {demo, 45000u, 5500u, 57500u, 120500u},
     };
     for (size_t i = 0; i < sizeof cases / sizeof cases[0]; i++) {
         CHECK(gate_settings_window_ms(&cases[i].s) == cases[i].window);
@@ -192,6 +193,17 @@ static void test_windows_by_formula(void)
         CHECK(gate_settings_max_wait_ms(&cases[i].s) == cases[i].max_wait);
         CHECK(gate_settings_max_command_ms(&cases[i].s) == cases[i].max_command);
     }
+}
+
+static void test_end_settle_adds_delay_and_reverse_margin(void)
+{
+    gate_settings_t s;
+    gate_settings_defaults(&s);
+    CHECK(gate_settings_end_settle_ms(&s) == 15000u); /* 3 s + 10 s + 2 s */
+    gate_settings_demo_defaults(&s);
+    CHECK(gate_settings_end_settle_ms(&s) == 7000u);
+    const gate_settings_t no_delay = {5, 5, 0};
+    CHECK(gate_settings_end_settle_ms(&no_delay) == 5000u);
 }
 
 static void test_windows_use_each_travel_time_separately(void)
@@ -230,6 +242,7 @@ int main(void)
     RUN_TEST(test_form_rejects_out_of_range_values);
     RUN_TEST(test_form_rejects_duplicate_unknown_and_odd_numbers);
     RUN_TEST(test_windows_by_formula);
+    RUN_TEST(test_end_settle_adds_delay_and_reverse_margin);
     RUN_TEST(test_windows_use_each_travel_time_separately);
     RUN_TEST(test_travel_over_setting);
     return MINITEST_RESULT();

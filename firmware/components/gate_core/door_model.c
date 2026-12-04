@@ -138,6 +138,14 @@ static bool fault_cleared(const door_model_t *m, uint32_t now_ms)
            (!open_reed_active(m->reeds) && elapsed(now_ms, m->open_open_ms) >= DOOR_FAULT_MS);
 }
 
+/* CLOSED or OPEN held long enough to be standing, with the settings in force: a stop inside an end reed zone
+ * (just before the floor, or just after a closing from "open" started) may still reverse after the drive's
+ * pause and maybe D (gate_settings_end_settle_ms). */
+static bool end_settled(const door_model_t *m, uint32_t now_ms)
+{
+    return elapsed(now_ms, m->end_since_ms) >= gate_settings_end_settle_ms(&m->settings);
+}
+
 /* OPENING, CLOSING, MOVING: the fault time, the confirmation time of our pulse, or the travel window. */
 static void run_motion_limits(door_model_t *m, uint32_t now_ms)
 {
@@ -148,11 +156,10 @@ static void run_motion_limits(door_model_t *m, uint32_t now_ms)
         }
     } else if (m->out.awaiting_departure) {
         if (elapsed(now_ms, m->pulse_ms) >= m->confirm_ms) {
-            /* The reed was held all along: the settle time runs on from before the pulse, or from the end
-             * of a short both-closed reading. */
+            /* The reed was held all along, but the drive may still stand in its reversal pause or repeated delay
+             * with the leaf in the reed zone: the settle time starts again now. */
             m->out.awaiting_departure = false;
-            m->out.state = m->reeds == DOOR_REEDS_CLOSED ? GATE_STATE_CLOSED : GATE_STATE_OPEN;
-            m->out.settled = elapsed(now_ms, m->end_since_ms) >= DOOR_END_SETTLE_MS;
+            enter_end(m, m->reeds, now_ms);
         }
     } else if (elapsed(now_ms, m->window_start_ms) >= m->window_ms) {
         m->out.state = GATE_STATE_PARTIAL;
@@ -165,7 +172,7 @@ static void run_limits(door_model_t *m, uint32_t now_ms)
     switch (m->out.state) {
     case GATE_STATE_CLOSED:
     case GATE_STATE_OPEN:
-        m->out.settled = elapsed(now_ms, m->end_since_ms) >= DOOR_END_SETTLE_MS;
+        m->out.settled = end_settled(m, now_ms);
         break;
     case GATE_STATE_OPENING:
     case GATE_STATE_CLOSING:

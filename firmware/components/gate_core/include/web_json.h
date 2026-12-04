@@ -32,7 +32,7 @@ typedef struct web_reed {
 
 typedef struct web_gate {
     gate_status_t status;
-    bool settled;             /* CLOSED or OPEN held for DOOR_END_SETTLE_MS */
+    bool settled;             /* the door model's settled end position (door_snapshot_t) */
     web_reed_t closed, open;  /* the "closed" and the "open" reed */
     uint32_t open_travel_ms, close_travel_ms, depart_ms;  /* the last measurements; 0 = none yet */
 } web_gate_t;

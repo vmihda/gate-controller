@@ -23,7 +23,7 @@ typedef enum {
 
 typedef struct door_snapshot {
     gate_state_t state;
-    bool settled;             /* CLOSED or OPEN held for DOOR_END_SETTLE_MS */
+    bool settled;             /* CLOSED or OPEN held for gate_settings_end_settle_ms */
     bool awaiting_departure;  /* our pulse from an end position, the reed not left yet */
     uint32_t departures;      /* grows at every real opening of an end reed */
     uint32_t window_end_ms;   /* travel window end; valid in OPENING, CLOSING, MOVING. While our pulse

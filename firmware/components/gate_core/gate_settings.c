@@ -129,15 +129,20 @@ uint32_t gate_settings_confirm_ms(const gate_settings_t *s)
     return GATE_PULSE_MS + (uint32_t)s->delay_s * MS_PER_S + DOOR_DEPART_MARGIN_MS;
 }
 
+uint32_t gate_settings_end_settle_ms(const gate_settings_t *s)
+{
+    return DOOR_END_SETTLE_MS + (uint32_t)s->delay_s * MS_PER_S + DOOR_REVERSE_MARGIN_MS;
+}
+
 uint32_t gate_settings_max_wait_ms(const gate_settings_t *s)
 {
-    return gate_settings_confirm_ms(s) + gate_settings_window_ms(s) + DOOR_END_SETTLE_MS;
+    return gate_settings_confirm_ms(s) + gate_settings_window_ms(s) + gate_settings_end_settle_ms(s);
 }
 
 uint32_t gate_settings_max_command_ms(const gate_settings_t *s)
 {
     return gate_settings_max_wait_ms(s) + 2u * gate_settings_confirm_ms(s) + gate_settings_window_ms(s) +
-           DOOR_END_SETTLE_MS;
+           gate_settings_end_settle_ms(s);
 }
 
 bool gate_settings_travel_over(const gate_settings_t *s, bool opening, uint32_t measured_ms)

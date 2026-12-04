@@ -15,8 +15,11 @@
 // Windows of the default settings (30, 30, 10), spec "Тайминги".
 #define CONFIRM_MS 13500u
 #define WINDOW_MS 97000u
-#define MAX_WAIT_MS 113500u
-#define MAX_COMMAND_MS 240500u
+#define MAX_WAIT_MS 125500u
+#define MAX_COMMAND_MS 264500u
+// An end reed settles after DOOR_END_SETTLE_MS + D + DOOR_REVERSE_MARGIN_MS.
+#define SETTLE_MS 15000u
+#define SETTLED_AT_MS 3000u
 
 static uint32_t g_t0;
 
@@ -59,14 +62,21 @@ static void rig_init(rig_t *r)
     gate_controller_init(&r->ctrl, at(0), relay, r);
 }
 
-// A rig whose reed filters give their first levels at t0.
-static void rig_start(rig_t *r, bool closed_reed, bool open_reed)
+// A rig whose reed filters give their first levels at `start` (relative; it may be below 0 and wrap).
+static void rig_start_at(rig_t *r, bool closed_reed, bool open_reed, uint32_t start)
 {
     rig_init(r);
+    r->now = start;
     r->levels_known = true;
     r->closed_reed = closed_reed;
     r->open_reed = open_reed;
-    door_model_on_reeds(&r->model, closed_reed, open_reed, at(0));
+    door_model_on_reeds(&r->model, closed_reed, open_reed, at(start));
+}
+
+// A rig whose reed filters give their first levels at t0.
+static void rig_start(rig_t *r, bool closed_reed, bool open_reed)
+{
+    rig_start_at(r, closed_reed, open_reed, 0u);
 }
 
 // One task step, in the order of the gate task: levels, model tick, controller, pulse back to the model.
@@ -89,9 +99,10 @@ static void step(rig_t *r)
     }
 }
 
+// Steps up to `ms`; by subtraction, so a rig started below 0 runs through the wrap.
 static void run_to(rig_t *r, uint32_t ms)
 {
-    while (r->now < ms) {
+    while ((int32_t)(ms - r->now) > 0) {
         step(r);
     }
 }
@@ -137,11 +148,11 @@ static gate_error_t error(const rig_t *r)
     return gate_controller_last_error(&r->ctrl);
 }
 
-// The door settled on one reed at 3000.
+// The door settled on one reed at 3000: its levels come the settle time earlier (default settings).
 static void settled_on(rig_t *r, bool closed_reed)
 {
-    rig_start(r, closed_reed, !closed_reed);
-    run_to(r, DOOR_END_SETTLE_MS);
+    rig_start_at(r, closed_reed, !closed_reed, SETTLED_AT_MS - SETTLE_MS);
+    run_to(r, SETTLED_AT_MS);
 }
 
 // The door started between the reeds and stood there for a travel window: PARTIAL at 97000.
@@ -166,10 +177,10 @@ static void test_open_from_settled_closed_pulses_once(void)
     reeds(&r, false, false);
     run_to(&r, 43000);
     CHECK(busy(&r));
-    reeds(&r, false, true);
-    run_to(&r, 46000);
+    reeds(&r, false, true);  // on "open" from 43010
+    run_to(&r, 43000u + SETTLE_MS);
     CHECK(busy(&r));
-    run_to(&r, 46010);
+    run_to(&r, 43010u + SETTLE_MS);
     CHECK(!busy(&r));
     CHECK(error(&r) == GATE_ERR_NONE);
     run_to(&r, 100000);
@@ -202,10 +213,10 @@ static void test_close_from_settled_open_pulses_once(void)
     run_to(&r, 13010);
     reeds(&r, false, false);
     run_to(&r, 43000);
-    reeds(&r, true, false);
-    run_to(&r, 46000);
+    reeds(&r, true, false);  // on "closed" from 43010
+    run_to(&r, 43000u + SETTLE_MS);
     CHECK(busy(&r));
-    run_to(&r, 46010);
+    run_to(&r, 43010u + SETTLE_MS);
     CHECK(!busy(&r));
     CHECK(error(&r) == GATE_ERR_NONE);
     run_to(&r, 100000);
@@ -231,27 +242,27 @@ static void check_waits_before_settle(void)
     rig_t r;
     rig_start(&r, true, false);
     command(&r, GATE_CMD_OPEN);
-    run_to(&r, 2990);
+    run_to(&r, SETTLE_MS - 10u);
     CHECK(r.asked == 0);
     CHECK(busy(&r));
-    run_to(&r, 3000);
+    run_to(&r, SETTLE_MS);
     CHECK(r.pulses == 1);
-    CHECK(r.last_pulse == 3000);
+    CHECK(r.last_pulse == SETTLE_MS);
 
     rig_start(&r, true, false);
     command(&r, GATE_CMD_CLOSE);
-    run_to(&r, 2990);
+    run_to(&r, SETTLE_MS - 10u);
     CHECK(busy(&r));
-    run_to(&r, 3000);
+    run_to(&r, SETTLE_MS);
     CHECK(!busy(&r));
     CHECK(error(&r) == GATE_ERR_NONE);
     CHECK(r.asked == 0);
 
     rig_start(&r, false, true);
     command(&r, GATE_CMD_CLOSE);
-    run_to(&r, 2990);
+    run_to(&r, SETTLE_MS - 10u);
     CHECK(r.asked == 0);
-    run_to(&r, 3000);
+    run_to(&r, SETTLE_MS);
     CHECK(r.pulses == 1);
 }
 
@@ -266,13 +277,13 @@ static void check_waits_while_opening(void)
     command(&r, GATE_CMD_CLOSE);
     run_to(&r, 35000);
     CHECK(r.asked == 0);
-    reeds(&r, false, true);
-    run_to(&r, 38000);
+    reeds(&r, false, true);  // on "open" from 35010
+    run_to(&r, 35000u + SETTLE_MS);
     CHECK(r.asked == 0);
     CHECK(busy(&r));
-    run_to(&r, 38010);
+    run_to(&r, 35010u + SETTLE_MS);
     CHECK(r.pulses == 1);
-    CHECK(r.last_pulse == 38010);
+    CHECK(r.last_pulse == 35010u + SETTLE_MS);
 
     settled_on(&r, true);
     reeds(&r, false, false);
@@ -280,9 +291,9 @@ static void check_waits_while_opening(void)
     command(&r, GATE_CMD_OPEN);
     run_to(&r, 35000);
     reeds(&r, false, true);
-    run_to(&r, 38000);
+    run_to(&r, 35000u + SETTLE_MS);
     CHECK(busy(&r));
-    run_to(&r, 38010);
+    run_to(&r, 35010u + SETTLE_MS);
     CHECK(!busy(&r));
     CHECK(error(&r) == GATE_ERR_NONE);
     CHECK(r.asked == 0);
@@ -298,11 +309,11 @@ static void check_waits_while_closing(void)
     command(&r, GATE_CMD_OPEN);
     run_to(&r, 35000);
     CHECK(r.asked == 0);
-    reeds(&r, true, false);
-    run_to(&r, 38000);
+    reeds(&r, true, false);  // on "closed" from 35010
+    run_to(&r, 35000u + SETTLE_MS);
     CHECK(r.asked == 0);
     CHECK(busy(&r));
-    run_to(&r, 38010);
+    run_to(&r, 35010u + SETTLE_MS);
     CHECK(r.pulses == 1);
 }
 
@@ -332,9 +343,9 @@ static void check_waits_while_unknown(void)
     CHECK(r.asked == 0);
     CHECK(busy(&r));
     reeds(&r, true, false);  // first levels at 5010
-    run_to(&r, 8000);
+    run_to(&r, 5000u + SETTLE_MS);
     CHECK(r.asked == 0);
-    run_to(&r, 8010);
+    run_to(&r, 5010u + SETTLE_MS);
     CHECK(r.pulses == 1);
 }
 
@@ -411,16 +422,16 @@ static void test_close_right_after_open_waits_through_delay(void)
     }
     reeds(&r, false, false);
     run_to(&r, 43000);
-    reeds(&r, false, true);
-    while (r.now < 46000) {
+    reeds(&r, false, true);  // on "open" from 43010
+    while (r.now < 43000u + SETTLE_MS) {
         step(&r);
         CHECK(busy(&r));
     }
     CHECK(r.pulses == 1);
-    run_to(&r, 46010);  // settled OPEN
+    run_to(&r, 43010u + SETTLE_MS);  // settled OPEN
     CHECK(r.pulses == 2);
-    CHECK(r.last_pulse == 46010);
-    run_to(&r, 50000);
+    CHECK(r.last_pulse == 43010u + SETTLE_MS);
+    run_to(&r, 47010u + SETTLE_MS);
     CHECK(r.pulses == 2);
     CHECK(gate_controller_target(&r.ctrl) == GATE_TARGET_CLOSED);
 }
@@ -461,7 +472,7 @@ static void test_leaving_target_during_settle_until_max_length_is_travel_timeout
 }
 
 // CLOSE pulsed from settled OPEN at 3010; the door touches "closed" for 2 s and comes back to "open",
-// where it settles at 73010.
+// where it settles at 70010 + SETTLE_MS.
 static void run_obstacle(rig_t *r)
 {
     settled_on(r, false);
@@ -478,9 +489,9 @@ static void run_obstacle(rig_t *r)
     run_to(r, 70000);
     CHECK(busy(r));
     reeds(r, false, true);
-    run_to(r, 73000);
+    run_to(r, 70000u + SETTLE_MS);
     CHECK(busy(r));
-    run_to(r, 73010);
+    run_to(r, 70010u + SETTLE_MS);
 }
 
 static void test_close_from_open_touch_closed_and_back_is_obstacle(void)
@@ -503,22 +514,22 @@ static void test_command_without_own_pulse_follows_the_table_on_return(void)
     command(&r, GATE_CMD_CLOSE);
     run_to(&r, 20000);
     CHECK(r.asked == 0);
-    reeds(&r, false, true);  // back on "open": the drive reversed
-    run_to(&r, 23000);
+    reeds(&r, false, true);  // back on "open" from 20010: the drive reversed
+    run_to(&r, 20000u + SETTLE_MS);
     CHECK(r.asked == 0);
     CHECK(busy(&r));
-    run_to(&r, 23010);
+    run_to(&r, 20010u + SETTLE_MS);
     CHECK(r.pulses == 1);
     CHECK(busy(&r));
     CHECK(error(&r) == GATE_ERR_NONE);
 
-    run_to(&r, 30000);
+    run_to(&r, 40000);
     reeds(&r, false, false);
-    run_to(&r, 60000);
-    reeds(&r, true, false);
-    run_to(&r, 63000);
+    run_to(&r, 70000);
+    reeds(&r, true, false);  // on "closed" from 70010
+    run_to(&r, 70000u + SETTLE_MS);
     CHECK(busy(&r));
-    run_to(&r, 63010);
+    run_to(&r, 70010u + SETTLE_MS);
     CHECK(!busy(&r));
     CHECK(error(&r) == GATE_ERR_NONE);
     CHECK(r.pulses == 1);
@@ -552,10 +563,10 @@ static void test_wrong_direction_from_partial(void)
     command(&r, GATE_CMD_OPEN);
     run_to(&r, 100000);
     CHECK(r.pulses == 1);
-    reeds(&r, true, false);
-    run_to(&r, 103000);
+    reeds(&r, true, false);  // on "closed" from 100010
+    run_to(&r, 100000u + SETTLE_MS);
     CHECK(busy(&r));
-    run_to(&r, 103010);
+    run_to(&r, 100010u + SETTLE_MS);
     CHECK(!busy(&r));
     CHECK(error(&r) == GATE_ERR_WRONG_DIRECTION);
 
@@ -564,8 +575,8 @@ static void test_wrong_direction_from_partial(void)
     command(&r, GATE_CMD_CLOSE);
     run_to(&r, 100000);
     CHECK(r.pulses == 1);
-    reeds(&r, false, true);
-    run_to(&r, 103010);
+    reeds(&r, false, true);  // on "open" from 100010
+    run_to(&r, 100010u + SETTLE_MS);
     CHECK(!busy(&r));
     CHECK(error(&r) == GATE_ERR_WRONG_DIRECTION);
     run_to(&r, 150000);
@@ -628,10 +639,10 @@ static void test_obstacle_then_fault_then_clear_leaves_no_error(void)
     run_obstacle(&r);
     CHECK(error(&r) == GATE_ERR_OBSTACLE);
     reeds(&r, true, true);
-    run_to(&r, 80000);
+    run_to(&r, r.now + 5000u);
     CHECK(error(&r) == GATE_ERR_SENSOR_FAULT);
     reeds(&r, false, true);
-    run_to(&r, 90000);
+    run_to(&r, r.now + 10000u);
     CHECK(door_model_snapshot(&r.model).state == GATE_STATE_OPEN);
     CHECK(error(&r) == GATE_ERR_NONE);
     CHECK(!busy(&r));
@@ -685,28 +696,28 @@ static void test_replaced_command_after_its_pulse_waits_and_pulses_at_most_once(
     run_to(&r, 13010);
     reeds(&r, false, false);
     run_to(&r, 43000);
-    reeds(&r, false, true);
-    run_to(&r, 46000);
+    reeds(&r, false, true);  // on "open" from 43010
+    run_to(&r, 43000u + SETTLE_MS);
     CHECK(r.pulses == 1);
-    run_to(&r, 46010);
+    run_to(&r, 43010u + SETTLE_MS);
     CHECK(r.pulses == 2);
-    run_to(&r, 46000u + CONFIRM_MS);
+    run_to(&r, 43000u + SETTLE_MS + CONFIRM_MS);
     CHECK(busy(&r));
-    run_to(&r, 46010u + CONFIRM_MS);
+    run_to(&r, 43010u + SETTLE_MS + CONFIRM_MS);
     CHECK(!busy(&r));
     CHECK(error(&r) == GATE_ERR_NO_CONFIRM);
     run_to(&r, 150000);
     CHECK(r.pulses == 2);
 
-    // The drive does not take the pulse of OPEN; CLOSE, given in the delay, finds the door settled on
-    // "closed" again and succeeds without a pulse.
+    // The drive does not take the pulse of OPEN; CLOSE, given in the delay, finds the door back on "closed",
+    // waits for it to settle again from the end of the confirmation time and succeeds without a pulse.
     settled_on(&r, true);
     command(&r, GATE_CMD_OPEN);
     run_to(&r, 5000);
     command(&r, GATE_CMD_CLOSE);
-    run_to(&r, 3010u + CONFIRM_MS - 10u);
+    run_to(&r, 3010u + CONFIRM_MS + SETTLE_MS - 10u);
     CHECK(busy(&r));
-    run_to(&r, 3010u + CONFIRM_MS);
+    run_to(&r, 3010u + CONFIRM_MS + SETTLE_MS);
     CHECK(!busy(&r));
     CHECK(error(&r) == GATE_ERR_NONE);
     run_to(&r, 60000);
@@ -748,14 +759,15 @@ static void test_refused_pulse_is_retried_then_no_confirm(void)
 static void test_settings_change_does_not_change_the_running_command(void)
 {
     const gate_settings_t fast = {.open_s = 5, .close_s = 5, .delay_s = 0};
-    CHECK(gate_settings_max_wait_ms(&fast) == 23500u);
+    const uint32_t fast_wait = 25500u;  // 3.5 s + 17 s + 5 s
+    CHECK(gate_settings_max_wait_ms(&fast) == fast_wait);
 
     rig_t r;
     rig_start(&r, false, false);
     command(&r, GATE_CMD_OPEN);
     run_bouncing_to(&r, 1000, true);
     gate_controller_set_settings(&r.ctrl, &fast);
-    run_bouncing_to(&r, 23500 + 1000, true);
+    run_bouncing_to(&r, fast_wait + 1000u, true);
     CHECK(busy(&r));
     run_bouncing_to(&r, MAX_WAIT_MS - 10u, true);
     CHECK(busy(&r));
@@ -764,11 +776,12 @@ static void test_settings_change_does_not_change_the_running_command(void)
     CHECK(error(&r) == GATE_ERR_TRAVEL_TIMEOUT);
 
     // The next command takes the new settings.
-    run_bouncing_to(&r, 120000, true);
+    const uint32_t next = MAX_WAIT_MS + 5000u;
+    run_bouncing_to(&r, next, true);
     command(&r, GATE_CMD_OPEN);
-    run_bouncing_to(&r, 120000u + 23500u - 10u, true);
+    run_bouncing_to(&r, next + fast_wait - 10u, true);
     CHECK(busy(&r));
-    run_bouncing_to(&r, 120000u + 23500u, true);
+    run_bouncing_to(&r, next + fast_wait, true);
     CHECK(!busy(&r));
     CHECK(error(&r) == GATE_ERR_TRAVEL_TIMEOUT);
     CHECK(r.asked == 0);
@@ -784,23 +797,24 @@ static void test_confirmation_time_follows_settings_raised_before_the_pulse(void
     CHECK(gate_settings_confirm_ms(&short_delay) == 5500u);
     CHECK(gate_settings_confirm_ms(&long_delay) == CONFIRM_MS);
 
-    // The door leaves 8 s after the pulse, inside the new delay: the command goes on to success.
+    // The door leaves 8 s after the pulse, inside the new delay: the command goes on to success. The "closed"
+    // reed settles by the settings in force, so the pulse comes at 15000.
     rig_t r;
     rig_start(&r, true, false);
     set_settings(&r, &short_delay);
     command(&r, GATE_CMD_OPEN);  // arrives at 0
     run_to(&r, 1000);
     set_settings(&r, &long_delay);
-    run_to(&r, 3000);
+    run_to(&r, SETTLE_MS);
     CHECK(r.pulses == 1);
-    CHECK(r.last_pulse == 3000);
-    run_to(&r, 11000);
+    CHECK(r.last_pulse == SETTLE_MS);
+    run_to(&r, SETTLE_MS + 8000u);
     CHECK(busy(&r));
     CHECK(error(&r) == GATE_ERR_NONE);
     reeds(&r, false, false);
-    run_to(&r, 41000);
-    reeds(&r, false, true);
-    run_to(&r, 44010);
+    run_to(&r, SETTLE_MS + 38000u);
+    reeds(&r, false, true);  // on "open" from SETTLE_MS + 38010
+    run_to(&r, SETTLE_MS + 38010u + SETTLE_MS);
     CHECK(!busy(&r));
     CHECK(error(&r) == GATE_ERR_NONE);
     CHECK(r.pulses == 1);
@@ -811,9 +825,9 @@ static void test_confirmation_time_follows_settings_raised_before_the_pulse(void
     command(&r, GATE_CMD_OPEN);
     run_to(&r, 1000);
     set_settings(&r, &long_delay);
-    run_to(&r, 3000u + CONFIRM_MS - 10u);
+    run_to(&r, SETTLE_MS + CONFIRM_MS - 10u);
     CHECK(busy(&r));
-    run_to(&r, 3000u + CONFIRM_MS);
+    run_to(&r, SETTLE_MS + CONFIRM_MS);
     CHECK(!busy(&r));
     CHECK(error(&r) == GATE_ERR_NO_CONFIRM);
     CHECK(r.pulses == 1);
@@ -826,26 +840,29 @@ static void test_confirmation_time_follows_settings_lowered_before_the_pulse(voi
     const gate_settings_t no_delay = {.open_s = 30, .close_s = 30, .delay_s = 0};
     CHECK(gate_settings_confirm_ms(&no_delay) == 3500u);
 
+    // The "closed" reed settles by the settings in force: 3 s + 0 s + 2 s.
+    const uint32_t pulse_at = 5000u;
     rig_t r;
     rig_start(&r, true, false);
     command(&r, GATE_CMD_OPEN);  // arrives at 0 with the defaults
     run_to(&r, 1000);
     set_settings(&r, &no_delay);
-    run_to(&r, 3000);
+    run_to(&r, pulse_at);
     CHECK(r.pulses == 1);
-    run_to(&r, 3000u + 3500u - 10u);
+    CHECK(r.last_pulse == pulse_at);
+    run_to(&r, pulse_at + 3500u - 10u);
     CHECK(busy(&r));
-    run_to(&r, 3000u + 3500u);
+    run_to(&r, pulse_at + 3500u);
     CHECK(door_model_snapshot(&r.model).state == GATE_STATE_CLOSED);
     CHECK(!busy(&r));
     CHECK(error(&r) == GATE_ERR_NO_CONFIRM);
 
     // The remote opens the door inside the old confirmation time: still NO_CONFIRM, no success.
-    run_to(&r, 8000);
+    run_to(&r, pulse_at + 5000u);
     reeds(&r, false, false);
-    run_to(&r, 38000);
+    run_to(&r, pulse_at + 35000u);
     reeds(&r, false, true);
-    run_to(&r, 45000);
+    run_to(&r, pulse_at + 42000u);
     CHECK(door_model_snapshot(&r.model).state == GATE_STATE_OPEN);
     CHECK(!busy(&r));
     CHECK(error(&r) == GATE_ERR_NO_CONFIRM);
@@ -953,9 +970,9 @@ static void test_target_is_the_running_command(void)
     CHECK(r.pulses == 1);
     CHECK(gate_controller_target(&r.ctrl) == GATE_TARGET_CLOSED);
     reeds(&r, true, false);  // on "closed" from 97020
-    run_to(&r, WINDOW_MS + 10u + DOOR_END_SETTLE_MS);
+    run_to(&r, WINDOW_MS + 10u + SETTLE_MS);
     CHECK(busy(&r));
-    run_to(&r, WINDOW_MS + 20u + DOOR_END_SETTLE_MS);
+    run_to(&r, WINDOW_MS + 20u + SETTLE_MS);
     CHECK(!busy(&r));
     CHECK(gate_controller_target(&r.ctrl) == GATE_TARGET_NONE);
 }
