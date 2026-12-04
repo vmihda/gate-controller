@@ -82,11 +82,13 @@ esp_err_t relay_out_init()
     config.close_ms = uint32_t{settings.close_s} * 1000u;
     config.delay_ms = uint32_t{settings.delay_s} * 1000u;
 
-    const critical_section lock;
-    const uint32_t now_ms = clock_ms();
-    lg_sim_init(&s_sim, &config, 0, now_ms);
-    pulse_spacing_init(&s_spacing);
-    s_contact_closed = false;
+    {
+        const critical_section lock;
+        lg_sim_init(&s_sim, &config, 0, clock_ms());
+        pulse_spacing_init(&s_spacing);
+        s_contact_closed = false;
+    }
+    // Logged outside the critical section: the console write blocks and must not run with interrupts masked.
     ESP_LOGW(TAG, "demo build: the gate is simulated, no relay output and no reed inputs");
     return ESP_OK;
 }
