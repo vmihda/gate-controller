@@ -37,7 +37,7 @@ int command_hang(int, char **)
     return 0;
 }
 
-// A software reset for the Wokwi bench: the board has no reset pin there, and the spec checks a reset during motion.
+// A software reset from the console: the bench checks a reset during motion.
 int command_restart(int, char **)
 {
     std::printf("restart: software reset now\n");

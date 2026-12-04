@@ -34,6 +34,6 @@ bash -lc 'source ~/esp/esp-idf/export.sh >/dev/null && source ~/esp/esp-matter/e
 
 ESP-IDF и esp-matter клонируются с неполной историей для экономии места: `--depth 1` и `checkout_submodules.py --platform esp32 darwin --shallow`. На 2026-11-06 они заняли 7,2 ГБ в `~/esp` и 3,4 ГБ в `~/.espressif`. Одна сборка каркаса занимает 1,9 ГБ в `firmware/build`.
 
-## Имитатор и Wokwi
+## Имитатор
 
-Имитатор блока Nice собирается тем же ESP-IDF для target `esp32` (ESP32-WROOM-32), без Matter. Виртуальная проверка идёт в Wokwi через `wokwi-cli`; токен Wokwi лежит в `~/.config/wokwi/token` и в репозиторий не попадает.
+Имитатор привода LG-800 собирается тем же ESP-IDF для target `esp32` (ESP32-WROOM-32), без Matter: `cd emulator && idf.py set-target esp32 build`.

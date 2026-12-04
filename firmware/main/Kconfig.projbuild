@@ -5,16 +5,16 @@ menu "Gate controller"
         default GATE_MODE_PRODUCT
 
         config GATE_MODE_PRODUCT
-            bool "Product firmware: Matter, relay and FLASH input"
+            bool "Product firmware: Matter, relay and reed switch inputs"
 
         config GATE_SIM
-            bool "Without Matter: commands from the console (Wokwi and bench checks)"
+            bool "Without Matter: commands from the console (bench checks)"
             help
                 The project CMakeLists.txt links Matter only when SDKCONFIG_DEFAULTS does not include
                 sdkconfig.sim, so select this mode through that file, not in menuconfig.
 
         config GATE_DEMO
-            bool "Matter with the gate simulated inside the firmware on nice_core"
+            bool "Matter with the gate simulated inside the firmware on lg_core"
 
     endchoice
 

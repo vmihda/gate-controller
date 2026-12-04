@@ -1,4 +1,4 @@
-// USB console of the GATE_SIM build (Wokwi and bench checks): open, close, status, hang, restart.
+// USB console of the GATE_SIM build (bench checks): open, close, status, hang, restart.
 #pragma once
 
 #include <esp_err.h>
