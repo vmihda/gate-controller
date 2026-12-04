@@ -2179,7 +2179,7 @@
 <circle cx="217.94" cy="138.1" r="1.05" fill="#74b816"/>
 <circle cx="217.94" cy="143.18" r="1.05" fill="#74b816"/>
 <circle cx="217.94" cy="148.26" r="1.05" fill="#74b816"/>
-<polyline points="177.3,117.78 172.22,117.78 172.22,122.86 172.22,127.94 172.22,133.02 172.22,138.1 172.22,143.18 167.14,143.18 167.14,148.26" fill="none" stroke="#a0522d" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" stroke-opacity="0.9"/>
+<polyline points="177.3,117.78 172.22,117.78 172.22,122.86 172.22,127.94 172.22,133.02 172.22,138.1 172.22,143.18 172.22,148.26 167.14,148.26" fill="none" stroke="#a0522d" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" stroke-opacity="0.9"/>
 <circle cx="177.3" cy="117.78" r="1.05" fill="#a0522d"/>
 <circle cx="172.22" cy="117.78" r="1.05" fill="#a0522d"/>
 <circle cx="172.22" cy="122.86" r="1.05" fill="#a0522d"/>
@@ -2187,7 +2187,7 @@
 <circle cx="172.22" cy="133.02" r="1.05" fill="#a0522d"/>
 <circle cx="172.22" cy="138.1" r="1.05" fill="#a0522d"/>
 <circle cx="172.22" cy="143.18" r="1.05" fill="#a0522d"/>
-<circle cx="167.14" cy="143.18" r="1.05" fill="#a0522d"/>
+<circle cx="172.22" cy="148.26" r="1.05" fill="#a0522d"/>
 <circle cx="167.14" cy="148.26" r="1.05" fill="#a0522d"/>
 <polyline points="197.62,138.1 197.62,143.18 197.62,148.26" fill="none" stroke="#d6336c" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" stroke-opacity="0.9"/>
 <circle cx="197.62" cy="138.1" r="1.05" fill="#d6336c"/>
@@ -2300,7 +2300,7 @@
 <text x="174.22" y="133.82" font-size="2.1" text-anchor="start" fill="#a0522d" font-weight="bold" stroke="#ffffff" stroke-width="0.6" paint-order="stroke" stroke-linejoin="round">+ ОТКРЫТО</text>
 <text x="199.62" y="143.98" font-size="2.1" text-anchor="start" fill="#d6336c" font-weight="bold" stroke="#ffffff" stroke-width="0.6" paint-order="stroke" stroke-linejoin="round">РЕЛЕ COM</text>
 <text x="185.46" y="143.98" font-size="2.1" text-anchor="end" fill="#e0a800" font-weight="bold" stroke="#ffffff" stroke-width="0.6" paint-order="stroke" stroke-linejoin="round">РЕЛЕ NO</text>
-<text x="160.06" y="118.58" font-size="2.1" text-anchor="end" fill="#212529" font-weight="bold" stroke="#ffffff" stroke-width="0.6" paint-order="stroke" stroke-linejoin="round">GND</text>
+<text x="162.81" y="130.48" font-size="2.1" text-anchor="middle" fill="#212529" font-weight="bold" transform="rotate(-90 162.81 130.48)" stroke="#ffffff" stroke-width="0.6" paint-order="stroke" stroke-linejoin="round">GND</text>
 <text x="197.62" y="100.86" font-size="2.1" text-anchor="middle" fill="#212529" font-weight="bold" stroke="#ffffff" stroke-width="0.6" paint-order="stroke" stroke-linejoin="round">GND</text>
 <text x="197.62" y="111.02" font-size="2.1" text-anchor="middle" fill="#74b816" font-weight="bold" stroke="#ffffff" stroke-width="0.6" paint-order="stroke" stroke-linejoin="round">+ ЗАКРЫТО</text>
 <text x="250" y="24" font-size="3" text-anchor="start" fill="#212529" font-weight="bold">Цепи</text>
@@ -2351,5 +2351,6 @@
 <text x="10" y="183" font-size="2.4" text-anchor="start" fill="#343a40">Отверстия: столбцы A…W, ряды 1…24. Буквы C, D, I, O, R пропущены, чтобы адрес отверстия не путался с C1, D3, R1 и цифрами 0 и 1. A1: верхний левый угол со стороны деталей.</text>
 <text x="10" y="187.6" font-size="2.4" text-anchor="start" fill="#343a40">18 × 24 отверстия: оценка, сверить с купленной платой. Столбец W и ряд 24 не заняты: плата на один столбец или ряд меньше годится без изменений.</text>
 <text x="10" y="192.2" font-size="2.4" text-anchor="start" fill="#343a40">Резисторы лёжа, выводы согнуты на нужное расстояние; у C1 и клемм KF301 выводы через одно отверстие (5,08 мм). Размеры корпусов C1 и KF301 на рисунке оценочные.</text>
-<text x="10" y="196.8" font-size="2.4" text-anchor="start" fill="#343a40">Провода снизу: голый лужёный провод или обрезки выводов вдоль отверстий, пайка в каждом показанном отверстии. З: вход «закрыто», О: вход «открыто».</text>
+<text x="10" y="196.8" font-size="2.4" text-anchor="start" fill="#343a40">Провода снизу: голый лужёный провод или обрезки выводов вдоль отверстий, пайка в каждом показанном отверстии вместе с тем, что в нём стоит. Поэтому гребёнки (без XIAO), клеммы и провода к модулю реле ставятся до проводов снизу.</text>
+<text x="10" y="201.4" font-size="2.4" text-anchor="start" fill="#343a40">XIAO надевается на впаянные гребёнки последней и паяется сверху. З: вход «закрыто», О: вход «открыто». Порядок пайки: docs/wiring.md, п. 4.5.</text>
 </svg>
