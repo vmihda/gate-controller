@@ -4,14 +4,15 @@ Frame: the box as it hangs on the garage wall. Origin at the outer bottom-left c
 X to the right, Y up, Z out of the wall towards the lid. The base prints in this frame, back face on the bed;
 the lid prints turned over, outer face on the bed (lid_for_print).
 
-The device board lies with its USB-C edge in a groove of the left wall: the XIAO socket is reached through an
-opening there, facing sideways. The terminals face the right wall, and each cable comes in through the right
-wall straight in front of its terminal. The relay module lies above the board.
+The device board lies with its USB-C edge in a groove of the left wall and is placed by its two screws: the XIAO
+socket is reached through an opening there, facing sideways. The terminals face the right wall, and each cable
+comes in through the right wall straight in front of its terminal. The relay module lies above the board.
 
 The sizes of the parts, their sources and the layout decisions are in dimensions.md. When a part is
 measured, change its constant here; everything that depends on it follows.
 
 Run:   cad run enclosure/enclosure.py                (viewer pages and the files in enclosure/out)
+Vents: set VENTS = True for a base with vent slots (base-vented in enclosure/out is always written).
 Tests: cad run --with-requirements enclosure/requirements.txt -m pytest enclosure -v
 Check: cad model dfm "$ID" --process printing --technology fdm --material petg --build-volume 180x180x180
 """
@@ -45,6 +46,7 @@ BOARD_THICKNESS = 1.6  # estimate
 HOLE_PITCH = 2.54
 HOLE_A1 = (3.41, 5.79)  # centre of hole A1 from the left edge and from the USB-C edge, docs/device-board.svg
 HOLE_COLUMNS = "ABEFGHJKLMNPQSTUVW"
+BOARD_INSERT_OFFSET_MM = 2.5  # the board goes in this far right of its place, then slides left onto its screws
 BOARD_STANDOFF_HEIGHT = 6.0
 UNDERSIDE_DEPTH = 2.0  # solder, cut leads and bare wires under the board (estimate)
 HEADER_PINS_BELOW = 4.4  # long ends of the header pins: 6.0 mm pin through a 1.6 mm board (estimate)
@@ -74,8 +76,14 @@ RESISTOR_HEIGHT = 2.5
 
 # XIAO ESP32-C6 on two 7-pin headers in columns M and U, rows 1-7 (docs/wiring.md, 4.3).
 XIAO_W, XIAO_L = 17.8, 21.0  # Seeed wiki
-XIAO_PCB = 1.6  # stackup of the Seeed KiCad board (estimate until measured)
+XIAO_PCB = 1.6  # stackup of the Seeed KiCad board; the board may be nearer 1.2 (estimate until measured)
 XIAO_PARTS_HEIGHT = 1.4  # tallest part except the USB-C socket, and the header pin tips (estimate)
+# Where the XIAO sits on its headers, in board coordinates (measure on the soldered board: hand-soldered headers
+# move it by tenths of a millimetre). Unmeasured defaults: centred on its header rows M and U, rows 1-7.
+# The socket, the LED, BOOT and the antenna follow from here by their offsets on the Seeed board.
+XIAO_MEASURED = False
+XIAO_CENTRE_BX = 33.89  # centre of the XIAO from the left edge of the perfboard
+XIAO_USB_END_BY = 2.91  # USB-C end of the XIAO from the USB-C edge of the perfboard
 # Places on the XIAO from the Seeed KiCad board (XIAO ESP32 C6 v1.0): module centre and the USB-C end.
 KICAD_XIAO_CENTRE = (108.3977, 72.876)
 KICAD_XIAO_USB_END = KICAD_XIAO_CENTRE[0] + XIAO_L / 2
@@ -85,15 +93,12 @@ KICAD_USER_LED = (114.0286, 115.0286, 78.4392, 78.9392)  # D4, GPIO15, 0402
 KICAD_BOOT = (117.056, 118.656, 78.1512, 80.7512)  # K2, BOOT
 KICAD_UFL = (98.0, 100.68, 67.26, 69.89)  # ANT2, U.FL
 KICAD_USB_FRONT = 113.1314 + 7.3406  # USB1 body (F.Fab) front face
+KICAD_USB_Y = 72.88  # USB1 centre across the XIAO
 ANTENNA_HEIGHT = 1.1
 UFL_HEIGHT = 1.25
 
-# USB-C socket of the XIAO as soldered (estimates: measure on the finished board before printing, since
-# hand-soldered headers move the XIAO by tenths of a millimetre). Defaults: the XIAO centred on its header
-# rows, socket front from the Seeed KiCad body of USB1.
-USB_SOCKET_ALONG_EDGE = 33.89  # socket centre from the left edge of the perfboard, along its USB-C edge
-USB_SOCKET_AXIS_ABOVE_BOARD = 5.75  # socket centre above the top of the perfboard
-USB_SOCKET_SETBACK = 1.34  # socket face behind the USB-C edge of the perfboard
+# USB-C socket of the XIAO, placed from the XIAO: its face stands this far past the USB-C end of the XIAO.
+USB_SOCKET_OVERHANG = KICAD_USB_FRONT - KICAD_XIAO_USB_END
 USB_SOCKET_SIZE = (9.0, 3.3, 7.34)  # width, height, length (width and length from the Seeed footprint)
 # Cable plug (estimates): overmold about 12.5 x 7 mm, 22 mm long with its boot; shell 8.4 x 2.6 mm.
 # Real plugs show 6.5 to 7.3 mm of shell in front of the overmold; 6.5 mm go into the socket.
@@ -103,23 +108,30 @@ USB_MATING_DEPTH = 6.5
 USB_PLUG_SHELL_RANGE = (6.5, 7.3)
 USB_OPENING_CLEARANCE = 0.5  # around the overmold, each side; the plug seats on the socket, not on plastic
 # The lid holds the socket: a backstop behind its shell takes the push of the plug, a pad above keeps it from
-# tilting. The gaps take hand-soldering tolerance; the socket moves at most this far before it touches.
-USB_BACKSTOP_GAP = 0.5
+# tilting. The socket moves at most the gap before it touches: 0.2 mm once the XIAO is measured, else 0.5 mm.
+HOLDER_GAP_MEASURED = 0.2
+HOLDER_GAP_UNMEASURED = 0.5
+USB_BACKSTOP_GAP = HOLDER_GAP_MEASURED if XIAO_MEASURED else HOLDER_GAP_UNMEASURED
+USB_HOLD_DOWN_GAP = USB_BACKSTOP_GAP
 USB_BACKSTOP_THICKNESS = 2.0
-USB_HOLD_DOWN_GAP = 0.5
 USB_HOLDER_HALF_WIDTH = 3.3  # across the socket, inside its 9 mm width, 3 perimeters clear of the LED window
 HOLDER_WIRE_CLEARANCE_MM = 3.0
-# Groove in the left wall for the USB-C edge of the perfboard.
+# Groove in the left wall for the USB-C edge of the perfboard. The board is placed by its screws: from its place
+# the edge has the clearance with the full roof gap, then a 45 degree taper down to the bottom of the groove.
 GROOVE_SKIN = 1.2
-GROOVE_CLEARANCE = 0.5  # from the board edge to the bottom of the groove
+GROOVE_TAPER = 0.6  # wide enough that the deep end stays open in print (gap over 0.762 mm)
+GROOVE_CLEARANCE = 0.5  # from the board edge to where the taper starts
 GROOVE_ROOF_GAP = 0.5  # above and below the board in the groove
 GROOVE_DEPTH = 1.5  # board edge past the inner face of the wall
 RETENTION_MAX_DISTANCE_MM = 5.0
-# Shelf for the USB cable outside the opening: a tie round plug and shelf carries the hanging cable.
-USB_SUPPORT_LENGTH_MM = 12.0
-USB_SUPPORT_THICKNESS = 5.0
-USB_SUPPORT_GAP = 0.5
-TIE_HOLE = (4.0, 2.0)  # through the shelf, beside the overmold
+# USB cable outside the opening: a tie holds the flexible cable on a saddle past the plug's boot, never the plug.
+USB_CABLE_D = 4.0  # estimate
+USB_CABLE_FREE_MM = 5.0  # free cable between the boot and the saddle
+USB_ARM_CLEARANCE = 1.5  # between the overmold and the arm that carries the saddle
+USB_ARM_THICKNESS = 4.0
+USB_SADDLE_LENGTH = 8.0
+USB_SADDLE_GAP = 0.1  # under the cable: the saddle never lifts it
+TIE_HOLE = (4.0, 2.0)  # through the saddle, one each side of the cable
 
 # Relay module, about 50 x 26 x 19 mm (estimate), lying along X above the board: header end left, screw terminals right.
 RELAY_L, RELAY_W, RELAY_H = 50.0, 26.0, 19.0
@@ -129,11 +141,23 @@ RELAY_GAP = 4.0  # from the device board: the wires to the module run in between
 RELAY_HOLE_PITCH = (44.5, 20.5)
 RELAY_HOLE_D = 3.1
 RELAY_HEADER_PITCH = 2.54
+RELAY_HEADER_OFFSET_Y = 0.0  # header centre from the module centre, across the module
+RELAY_PIN_ORDER = ("vcc", "gnd", "in")  # from the lower edge up, as the module lies
 RELAY_HEADER_LEADS = (3.0, 8.0, 8.5)  # pins with soldered leads and heat shrink past the module end: out, across, up
+RELAY_TERMINAL_OFFSET_Y = 0.0  # COM from the module centre, across the module; NO one pitch above it
 RELAY_TERMINAL_PITCH = 5.0
+RELAY_TERMINAL_SIZE = (8.0, 14.0, 10.0)  # screw terminal block: along, across, height (estimate)
+RELAY_BODY_INSET = (6.5, 8.0)  # tall parts from the header end and from the terminal end, clear of the screws
+SCREWDRIVER_EXTRA_MM = 0.5  # room round a screw head for the screwdriver
 
 # Cables and wires (diameters are estimates; measure the real cable).
-SIGNAL_CABLE_D = 6.0  # 4 x 0.22 mm2 or Cat5e, 4-6 mm: the largest
+# Signal cables: 4 x 0.22 mm2 or Cat5e, 4-6 mm. Enter the measured outer diameter; the entries are cut 0.5 mm
+# larger. Unmeasured, the model takes the largest cable and 7 mm entries.
+SIGNAL_CABLE_D_MEASURED: float | None = None
+SIGNAL_CABLE_D = 6.0 if SIGNAL_CABLE_D_MEASURED is None else SIGNAL_CABLE_D_MEASURED
+ENTRY_MARGIN_MM = 0.5
+UNMEASURED_ENTRY_D = 7.0
+CABLE_ENTRY_D = UNMEASURED_ENTRY_D if SIGNAL_CABLE_D_MEASURED is None else SIGNAL_CABLE_D_MEASURED + ENTRY_MARGIN_MM
 CORE_D = 1.4  # 0.22 mm2 core with insulation
 HOOKUP_D = 1.3  # silicone 28AWG inside the box
 COAX_D = 1.13  # U.FL pigtail
@@ -143,7 +167,6 @@ MIN_BEND_RATIO = {"cable": 4.0, "core": 3.0, "hookup": 3.0, "coax": 6.0}
 MIN_SLACK_RATIO = 0.10
 CUT_SLACK = 0.15  # wires are cut this much longer than their route, rounded up to 5 mm
 LINE_SEPARATION_MM = 5.0
-ENTRY_MARGIN_MM = 1.0
 TIE_WIDTH_MM, TIE_THICKNESS_MM = 3.6, 1.3
 TIE_ACCESS_MM = 6.0  # free room at each tunnel exit to thread a tie
 ANCHOR_ACROSS, ANCHOR_ALONG = 6.0, 7.0
@@ -151,14 +174,21 @@ ANCHOR_GAP = 1.0  # from the right wall
 ANCHOR_MAX_DISTANCE_MM = 10.0
 ANCHOR_ROOF = 1.6
 TUNNEL_WIDTH, TUNNEL_HEIGHT = 4.0, 2.0
-JACKET_PAST_TIE = 3.0
-CORE_RUN = 9.0  # from the end of the jacket to the ferrule in front of the terminal
+JACKET_PAST_TIE = 3.0  # from the anchor block to the end of the jacket
+# Insulated bootlace ferrules for 0.25 mm2 on the cores (estimate): metal barrel into the terminal, rigid collar.
+FERRULE_BARREL = 6.0
+FERRULE_COLLAR = 4.5
+FERRULE_COLLAR_D = 2.4
+CORE_RUN = 16.0  # from the terminal to the end of the jacket: the collar, then room for the cores to bend
+CORE_STRIP_MM = FERRULE_BARREL
 CABLE_OUTSIDE = 15.0  # length of cable drawn outside the box
 
 # Lid
 LID_BOSS_D = 7.0
 LID_BOSS_INSET = 3.0  # boss centre from the inner faces of the walls: it sinks 0.5 mm into them
-LID_CLEARANCE = 0.25
+LID_CLEARANCE = 0.25  # between the lip of the lid and the inner faces of the walls
+LID_LIP_THICKNESS = 1.2
+LID_LIP_DEPTH = 2.0
 PART_CLEARANCE = 1.0  # between the tallest part and the lid
 
 
@@ -176,6 +206,8 @@ class Screw:
     clearance_hole: float  # hole in the clamped part
     top_z: float  # top of the boss or standoff
     points: tuple[tuple[float, float], ...] = ()
+    entry: float = 0.0  # lead-in at the top of the pilot, chamfered
+    entry_depth: float = 0.0
 
 
 # Mounting
@@ -192,20 +224,39 @@ TAPE_CM2_PER_KG = 57.0
 TAPE_DESIGN_LOAD_KG = 1.0
 MIN_TAPE_AREA_MM2 = TAPE_CM2_PER_KG * 100 * TAPE_DESIGN_LOAD_KG
 
-# Labels: raised capitals on the outer face of the right wall, above each entry.
-LABEL_FONT = "Arial Black"
-LABEL_HEIGHT_MM = 4.0  # capital height
-LABEL_FONT_SIZE = 5.6  # Arial Black capitals are about 0.72 of the font size
-LABEL_GROW = 0.1  # outlines grown so every stroke is two beads of a 0.4 mm nozzle
-LABEL_RELIEF_MM = 1.0
+# Labels: capitals cut into the outer face of the right wall, above each entry. Roboto Bold (Apache 2.0) ships
+# in enclosure/fonts, so the letters come out the same on every machine.
+LABEL_FONT_PATH = Path(__file__).resolve().parent / "fonts" / "Roboto-Bold.ttf"
+LABEL_HEIGHT_MM = 5.0  # capital height: at this size every stroke cut and every bit of wall left is two beads wide
+LABEL_FONT_SIZE = LABEL_HEIGHT_MM / (1456 / 2048)  # Roboto capitals are 1456/2048 of the font size
+LABEL_LETTER_GAP = 0.8  # between letters: the wall left standing between two cuts
+LABEL_DEPTH_MM = 0.5
+# Wall left as a sharp wedge in an acute corner of a letter prints rounded: those corners are filled to a round
+# two beads across. Wall left inside a closed letter would stand alone: a bridge ties it to the face, as on a
+# stencil, upwards through the letter or, for A, downwards through the crossbar. S is thinned a little so the
+# wall in its two bays is two beads wide while its stroke stays over 0.762 mm.
+LABEL_CORNER_ROUND = 0.45
+LABEL_ROUNDED_LETTERS = "AKMNRVWXY"
+LABEL_BRIDGE = 0.9
+LABEL_BRIDGE_DOWN = "A"
+LABEL_THINNED = {"S": 0.025}
 LABEL_GAP = 1.0  # from the edge of the entry hole
 LABEL_MAX_DISTANCE_MM = 3.0
 ENTRY_LABEL_TEXT = {"reed_closed": "CLOSED", "relay": "RELAY", "reed_open": "OPEN"}
+
+# Vents (model option): a row of slots in the bottom wall, facing down, and louvres high in the right wall
+# that rise inwards. Off by default; for a reprint if the bench check finds the XIAO too warm.
+VENTS = False
+VENT_SLOT = (2.0, 12.0)  # bottom wall slot: along X, along Z
+VENT_LOUVRE = (1.5, 14.0)  # right wall louvre: across, along Z
+VENT_LOUVRE_RISE = 2.0  # how much higher the inner mouth is than the outer one
+VENT_KEEP_AWAY_MM = 5.0
 
 # External antenna (only if the Wi-Fi check on site asks for it): flexible PCB antenna on the inside of the lid.
 EXTERNAL_ANTENNA = False
 EXTERNAL_ANTENNA_SIZE = (45.0, 12.0, 0.3)  # estimate
 ANTENNA_KEEPOUT = 5.0  # below the external antenna
+PIGTAIL_COIL = (24.0, 20.0, 3.0)  # room under the lid for the spare length of a 100-150 mm pigtail
 BUILTIN_ANTENNA_MARGIN = 1.0
 
 PETG_DENSITY = 1.27  # g/cm3
@@ -267,13 +318,26 @@ class Wire:
     cut_length: float | None = None
 
 
+@dataclass(frozen=True)
+class Vent:
+    """A slot through a wall: a polygon in the XY plane, pushed along Z from z0 to z1."""
+
+    kind: str  # low (bottom wall) or high (right wall)
+    outline: tuple[tuple[float, float], ...]
+    z0: float
+    z1: float
+
+    def solid(self) -> bd.Part:
+        return _prism([(x, y, self.z0) for x, y in self.outline], (0, 0, 1), self.z1 - self.z0)
+
+
 # Heights
 STANDOFF_TOP = BACK + BOARD_STANDOFF_HEIGHT
 BOARD_TOP = STANDOFF_TOP + BOARD_THICKNESS
 XIAO_Z0 = BOARD_TOP + HEADER_HEIGHT
 XIAO_TOP = XIAO_Z0 + XIAO_PCB
 XIAO_PARTS_TOP = XIAO_TOP + XIAO_PARTS_HEIGHT
-USB_AXIS_Z = BOARD_TOP + USB_SOCKET_AXIS_ABOVE_BOARD
+USB_AXIS_Z = XIAO_TOP + USB_SOCKET_SIZE[1] / 2  # the socket sits on top of the XIAO
 RELAY_TOP = STANDOFF_TOP + RELAY_H
 BASE_Z = math.ceil((RELAY_TOP + PART_CLEARANCE) * 2) / 2
 OUTER_Z = BASE_Z + LID_PLATE
@@ -287,11 +351,10 @@ def hole(name: str) -> tuple[float, float]:
 
 
 # Across, from the left: the board edge in its groove, the board, the cables' run to the right wall.
-BOARD_X0 = GROOVE_SKIN + GROOVE_CLEARANCE
+BOARD_X0 = GROOVE_SKIN + GROOVE_TAPER + GROOVE_CLEARANCE
 USB_WALL = BOARD_X0 + GROOVE_DEPTH
-BOARD_X1 = BOARD_X0 + BOARD_H
 TERMINAL_ENTRY_X = BOARD_X0 + KF301_BY[1]
-JACKET_END_X = TERMINAL_ENTRY_X + 0.5 + CORE_RUN
+JACKET_END_X = TERMINAL_ENTRY_X + CORE_RUN
 INNER_X1 = JACKET_END_X + JACKET_PAST_TIE + ANCHOR_ALONG + ANCHOR_GAP
 OUTER_X = INNER_X1 + WALL
 
@@ -303,7 +366,8 @@ RELAY_X0 = BOARD_X0 + 16.3
 RELAY_X1 = RELAY_X0 + RELAY_L
 RELAY_Y0 = BOARD_Y1 + RELAY_GAP
 RELAY_Y1 = RELAY_Y0 + RELAY_W
-OUTER_Y = math.ceil((RELAY_Y1 + 1.5 + WALL) * 2) / 2
+# Above the module: the lip of the lid with its clearance, and a little air.
+OUTER_Y = math.ceil((RELAY_Y1 + LID_CLEARANCE + LID_LIP_THICKNESS + 0.5 + WALL) * 2) / 2
 
 
 def board_xy(bx: float, by: float) -> tuple[float, float]:
@@ -321,10 +385,6 @@ def hole_xy(name: str) -> tuple[float, float]:
     return board_xy(*hole(name))
 
 
-XIAO_CENTRE_BX = (hole("M1")[0] + hole("U1")[0]) / 2
-XIAO_USB_END_BY = (hole("M1")[1] + hole("M7")[1]) / 2 - XIAO_L / 2
-
-
 def kicad_box(courtyard: tuple[float, float, float, float], z0: float, z1: float) -> Box:
     """A courtyard of the Seeed KiCad board placed on the device board: kicad +X is the USB end, +Y is right."""
     kx0, kx1, ky0, ky1 = courtyard
@@ -335,9 +395,6 @@ def kicad_box(courtyard: tuple[float, float, float, float], z0: float, z1: float
     return board_box(bx0, bx1, by0, by1, z0, z1)
 
 
-# The socket estimate above follows from the XIAO centred on its header rows and the KiCad body of USB1.
-KICAD_SOCKET_SETBACK = XIAO_USB_END_BY - (KICAD_USB_FRONT - KICAD_XIAO_USB_END)
-
 XIAO_BOX = board_box(
     XIAO_CENTRE_BX - XIAO_W / 2, XIAO_CENTRE_BX + XIAO_W / 2,
     XIAO_USB_END_BY, XIAO_USB_END_BY + XIAO_L,
@@ -347,8 +404,8 @@ XIAO_ANTENNA = kicad_box(KICAD_ANTENNA, XIAO_TOP, XIAO_TOP + ANTENNA_HEIGHT)
 LED_BOX = kicad_box(KICAD_USER_LED, XIAO_TOP, XIAO_TOP + 0.5)
 BOOT_BOX = kicad_box(KICAD_BOOT, XIAO_TOP, XIAO_TOP + 0.55)
 UFL_BOX = kicad_box(KICAD_UFL, XIAO_TOP, XIAO_TOP + UFL_HEIGHT)
-USB_SOCKET_FACE_X = BOARD_X0 + USB_SOCKET_SETBACK
-USB_SOCKET_Y = BOARD_Y0 + USB_SOCKET_ALONG_EDGE
+USB_SOCKET_FACE_X = XIAO_BOX.x0 - USB_SOCKET_OVERHANG
+USB_SOCKET_Y = (XIAO_BOX.y0 + XIAO_BOX.y1) / 2 + KICAD_USB_Y - KICAD_XIAO_CENTRE[1]
 USB_SOCKET = Box(
     USB_SOCKET_FACE_X, USB_SOCKET_FACE_X + USB_SOCKET_SIZE[2],
     USB_SOCKET_Y - USB_SOCKET_SIZE[0] / 2, USB_SOCKET_Y + USB_SOCKET_SIZE[0] / 2,
@@ -360,14 +417,17 @@ TERMINALS = {
 }
 ENTRY_Y = {name: (box.y0 + box.y1) / 2 for name, box in TERMINALS.items()}
 
-RELAY_BOX = Box(RELAY_X0, RELAY_X1, RELAY_Y0, RELAY_Y1, STANDOFF_TOP, RELAY_TOP)
 RELAY_PCB_TOP = STANDOFF_TOP + RELAY_PCB
 RELAY_CENTRE_Y = (RELAY_Y0 + RELAY_Y1) / 2
-RELAY_PIN_Y = {name: RELAY_CENTRE_Y + RELAY_HEADER_PITCH * i for i, name in ((-1, "vcc"), (0, "gnd"), (1, "in"))}
-RELAY_TERMINAL_Y = {"com": RELAY_CENTRE_Y, "no": RELAY_CENTRE_Y + RELAY_TERMINAL_PITCH}
+RELAY_HEADER_Y = RELAY_CENTRE_Y + RELAY_HEADER_OFFSET_Y
+RELAY_PIN_Y = {name: RELAY_HEADER_Y + RELAY_HEADER_PITCH * (i - 1) for i, name in enumerate(RELAY_PIN_ORDER)}
+RELAY_TERMINAL_Y = {
+    "com": RELAY_CENTRE_Y + RELAY_TERMINAL_OFFSET_Y,
+    "no": RELAY_CENTRE_Y + RELAY_TERMINAL_OFFSET_Y + RELAY_TERMINAL_PITCH,
+}
 RELAY_HEADER_BOX = Box(
     RELAY_X0 - RELAY_HEADER_LEADS[0], RELAY_X0,
-    RELAY_CENTRE_Y - RELAY_HEADER_LEADS[1] / 2, RELAY_CENTRE_Y + RELAY_HEADER_LEADS[1] / 2,
+    RELAY_HEADER_Y - RELAY_HEADER_LEADS[1] / 2, RELAY_HEADER_Y + RELAY_HEADER_LEADS[1] / 2,
     RELAY_PCB_TOP, RELAY_PCB_TOP + RELAY_HEADER_LEADS[2],
 )
 _RELAY_CX, _RELAY_CY = (RELAY_X0 + RELAY_X1) / 2, RELAY_CENTRE_Y
@@ -375,10 +435,10 @@ RELAY_SCREWS = tuple(
     (_RELAY_CX + sx * RELAY_HOLE_PITCH[0] / 2, _RELAY_CY + sy * RELAY_HOLE_PITCH[1] / 2)
     for sx in (-1, 1) for sy in (-1, 1)
 )
-# Corner holes of about 2 mm, 2.5 mm from the edges, as on typical 5 x 7 boards (estimate). The two at the
-# far edge take screws; the USB edge is held by the groove in the left wall.
+# Corner holes of about 2 mm, 2.5 mm from the edges, as on typical 5 x 7 boards (estimate), drilled out to 2.5 mm
+# so the 2 mm screw passes. The two at the far edge take screws and place the board; the groove holds the USB edge.
 BOARD_HOLE_INSET = 2.5
-BOARD_HOLE_D = 2.0
+BOARD_HOLE_D = 2.5
 BOARD_SCREWS = {
     corner: board_xy(bx, BOARD_H - BOARD_HOLE_INSET)
     for corner, bx in (("far_lower", BOARD_HOLE_INSET), ("far_upper", BOARD_W - BOARD_HOLE_INSET))
@@ -388,13 +448,15 @@ LID_SCREWS = tuple(
     for x in (USB_WALL + LID_BOSS_INSET, INNER_X1 - LID_BOSS_INSET)
     for y in (WALL + LID_BOSS_INSET, OUTER_Y - WALL - LID_BOSS_INSET)
 )
-# Screw sizes are estimates: pick screws the stated length or shorter.
+# Screw sizes are estimates: pick screws the stated length or shorter. The lid pilot is stepped: a lead-in for
+# the unthreaded top and a chamfer, so the top layers of the boss do not split.
 SCREWS = {
     "board": Screw("board", 2.0, 6.0, BOARD_THICKNESS, 1.6, 5.0, 3.8, BOARD_HOLE_D, STANDOFF_TOP,
                    tuple(BOARD_SCREWS.values())),
     "relay": Screw("relay", 2.9, 6.5, RELAY_PCB, 2.3, 5.5, 5.6, RELAY_HOLE_D, STANDOFF_TOP, RELAY_SCREWS),
-    "lid": Screw("lid", 3.0, 12.0, LID_PLATE, 2.5, 12.0, 5.5, 3.4, BASE_Z, LID_SCREWS),
+    "lid": Screw("lid", 3.0, 12.0, LID_PLATE, 2.3, 12.0, 5.5, 3.4, BASE_Z, LID_SCREWS, entry=3.2, entry_depth=1.5),
 }
+LID_PILOT_CHAMFER = 0.5
 STANDOFF_D = {"board": 5.0, "relay": 6.5}
 MOUNT_PAD_TOP = BACK + MOUNT_PAD[1]
 
@@ -404,7 +466,7 @@ def _cut(path_length: float) -> float:
 
 
 # Wires. Each cable comes straight in through its entry, over its tie anchor; past the jacket its two cores
-# bend into the terminal.
+# bend into the collars of their ferrules, which stand straight out of the terminal.
 
 
 def _core(cable: str, pin: str) -> Wire:
@@ -413,15 +475,21 @@ def _core(cable: str, pin: str) -> Wire:
     y = y_entry + (1.0 if pin_y > y_entry else -1.0)
     group = "relay_line" if cable == "relay" else cable
     z = BOARD_TOP + KF301_ENTRY_HEIGHT
-    end_x = TERMINAL_ENTRY_X + 0.5  # the insulation stops at the ferrule, 0.5 mm in front of the terminal
+    end_x = TERMINAL_ENTRY_X + FERRULE_COLLAR + 0.05  # the insulation goes into the collar
     points = (
         (JACKET_END_X, y, SIGNAL_AXIS_Z),
         (JACKET_END_X - 2.5, y, SIGNAL_AXIS_Z),
         (end_x + 3.5, pin_y, z),
         (end_x, pin_y, z),
     )
-    wire = Wire(f"core_{cable}_{pin}", group, "core", CORE_D, MIN_BEND_RATIO["core"] * CORE_D, points)
-    return Wire(**{**wire.__dict__, "cut_length": _cut(wire_path(wire).length)})
+    return Wire(f"core_{cable}_{pin}", group, "core", CORE_D, MIN_BEND_RATIO["core"] * CORE_D, points)
+
+
+def ferrule(cable: str, pin: str) -> bd.Part:
+    """The rigid collar of the core's ferrule, straight out of the terminal at its screw."""
+    _, pin_y = hole_xy(TERMINAL_PINS[cable][pin])
+    z = BOARD_TOP + KF301_ENTRY_HEIGHT
+    return _rod_x(pin_y, z, TERMINAL_ENTRY_X + 0.01, TERMINAL_ENTRY_X + FERRULE_COLLAR, FERRULE_COLLAR_D)
 
 
 def _cable(name: str) -> Wire:
@@ -487,12 +555,18 @@ def wire_envelope(wire: Wire) -> bd.Part:
     return bd.sweep(profile, path=path)
 
 
+CORE_PINS = (
+    ("reed_closed", "minus"), ("reed_closed", "plus"), ("relay", "com"), ("relay", "no"),
+    ("reed_open", "plus"), ("reed_open", "minus"),
+)
 WIRES: tuple[Wire, ...] = (
     _cable("reed_closed"), _cable("relay"), _cable("reed_open"),
-    _core("reed_closed", "minus"), _core("reed_closed", "plus"),
-    _core("relay", "com"), _core("relay", "no"),
-    _core("reed_open", "plus"), _core("reed_open", "minus"),
+    *(_core(cable, pin) for cable, pin in CORE_PINS),
     *_internal_wires(),
+)
+# The jacket comes off far enough for the longest core with slack, its collar and its barrel.
+JACKET_STRIP_MM = 5.0 * math.ceil(
+    (max(wire_path(w).length for w in WIRES if w.kind == "core") * (1 + CUT_SLACK) + FERRULE_COLLAR + FERRULE_BARREL) / 5.0
 )
 
 _UFL_X = (UFL_BOX.x0 + UFL_BOX.x1) / 2
@@ -552,7 +626,8 @@ def _gabled_profile(centre_y: float, z0: float, width: float, height: float) -> 
     ]
 
 
-def _board_parts() -> dict[str, bd.Part]:
+def board_assembly() -> dict[str, bd.Part]:
+    """The device board with everything soldered on it, as it goes into the base, in its place."""
     grid_bx = (HOLE_A1[0] - 1.0, hole("W1")[0] + 1.0)
     grid_by = (HOLE_A1[1] - 0.9, hole("A22")[1] + 1.0)
     header_by = (hole("M1")[1] - 1.27, hole("M7")[1] + 1.27)
@@ -561,14 +636,11 @@ def _board_parts() -> dict[str, bd.Part]:
     for bx0, bx1 in header_bx:
         underside += board_box(bx0, bx1, *header_by, STANDOFF_TOP - HEADER_PINS_BELOW, STANDOFF_TOP).solid()
     plastic = [board_box(bx0, bx1, *header_by, BOARD_TOP, XIAO_Z0).solid() for bx0, bx1 in header_bx]
-    overmold, _ = usb_plug_boxes(shell_length=USB_PLUG_SHELL_RANGE[0], socket_shift=0.0)
-    board = SCREWS["board"]
     parts: dict[str, bd.Part] = {
         "board": board_box(0, BOARD_W, 0, BOARD_H, STANDOFF_TOP, BOARD_TOP).solid(),
         "board_underside": underside,
         "xiao_headers": plastic[0] + plastic[1],
         "xiao": XIAO_BOX.solid() + USB_SOCKET.solid(),
-        "usb_plug": overmold.solid(),
     }
     for name, box in TERMINALS.items():
         parts[f"kf301_{name}"] = box.solid()
@@ -576,22 +648,41 @@ def _board_parts() -> dict[str, bd.Part]:
         parts[f"c1_{name}"] = board_box(bx0, bx1, by0, by1, BOARD_TOP, BOARD_TOP + C1_HEIGHT).solid()
     for name, (bx0, bx1, by0, by1) in RESISTOR_BOXES.items():
         parts[name] = board_box(bx0, bx1, by0, by1, BOARD_TOP, BOARD_TOP + RESISTOR_HEIGHT).solid()
-    for corner, (x, y) in BOARD_SCREWS.items():
-        parts[f"board_screw_{corner}"] = _rod_z(x, y, BOARD_TOP, BOARD_TOP + 1.4, board.head)
     return parts
 
 
 def _relay_module() -> bd.Part:
+    """Board of the module, its tall parts between the screw holes, header and screw terminal block (estimates)."""
+    pcb = Box(RELAY_X0, RELAY_X1, RELAY_Y0, RELAY_Y1, STANDOFF_TOP, RELAY_PCB_TOP)
+    body = Box(RELAY_X0 + RELAY_BODY_INSET[0], RELAY_X1 - RELAY_BODY_INSET[1], RELAY_Y0, RELAY_Y1, RELAY_PCB_TOP, RELAY_TOP)
+    along, across, height = RELAY_TERMINAL_SIZE
+    terminal_y = RELAY_TERMINAL_Y["com"]
+    terminal = Box(RELAY_X1 - along, RELAY_X1, terminal_y - across / 2, terminal_y + across / 2,
+                   RELAY_PCB_TOP, RELAY_PCB_TOP + height)
+    header = Box(RELAY_X0, RELAY_X0 + RELAY_HEADER_PITCH, RELAY_PIN_Y[RELAY_PIN_ORDER[0]] - 1.27,
+                 RELAY_PIN_Y[RELAY_PIN_ORDER[-1]] + 1.27, RELAY_PCB_TOP, RELAY_PCB_TOP + RELAY_HEADER_LEADS[2])
     inset = (RELAY_L - RELAY_HOLE_PITCH[0]) / 2 + STANDOFF_D["relay"] / 2 + 0.25
     underside = Box(RELAY_X0 + inset, RELAY_X1 - inset, RELAY_Y0, RELAY_Y1, STANDOFF_TOP - UNDERSIDE_DEPTH, STANDOFF_TOP)
-    return RELAY_BOX.solid() + underside.solid()
+    module = pcb.solid()
+    for box in (body, terminal, header, underside):
+        module += box.solid()
+    return module
 
 
 def component_envelopes(external_antenna: bool | None = None) -> dict[str, bd.Shape]:
     """Every part inside the box, with the USB-C plug fully inserted and the wires between them."""
+    overmold, _ = usb_plug_boxes(shell_length=USB_PLUG_SHELL_RANGE[0], socket_shift=0.0)
     envelopes: dict[str, bd.Shape] = {
-        **_board_parts(), "relay_module": _relay_module(), "relay_header_leads": RELAY_HEADER_BOX.solid(),
+        **board_assembly(), "usb_plug": overmold.solid(),
+        "relay_module": _relay_module(), "relay_header_leads": RELAY_HEADER_BOX.solid(),
     }
+    board, relay = SCREWS["board"], SCREWS["relay"]
+    for corner, (x, y) in BOARD_SCREWS.items():
+        envelopes[f"board_screw_{corner}"] = _rod_z(x, y, BOARD_TOP, BOARD_TOP + 1.4, board.head)
+    for i, (x, y) in enumerate(RELAY_SCREWS):
+        envelopes[f"relay_screw_{i}"] = _rod_z(x, y, RELAY_PCB_TOP, RELAY_PCB_TOP + 2.0, relay.head)
+    for cable, pin in CORE_PINS:
+        envelopes[f"ferrule_{cable}_{pin}"] = ferrule(cable, pin)
     wires = WIRES + ((ANTENNA_CABLE,) if _use_external(external_antenna) else ())
     for wire in wires:
         envelopes[f"wire_{wire.name}"] = wire_envelope(wire)
@@ -642,15 +733,18 @@ def _usb_cuts() -> list[bd.Part]:
     opening = usb_opening()
     profile = _gabled_profile(USB_SOCKET_Y, opening.z0, opening.y1 - opening.y0, USB_PLUG[1] + 2 * USB_OPENING_CLEARANCE)
     cuts = [_prism([(opening.x0, y, z) for y, z in profile], (1, 0, 0), opening.x1 - opening.x0)]
-    # Groove with a 45 degree roof from the board edge up to the inner face, so it prints without support.
-    x0, inner = BOARD_X0 - GROOVE_CLEARANCE, USB_WALL + CUT
+    # Groove: at least the full roof gap over the clearance the board may move in, peaked at 45 degrees so no
+    # ceiling is flat, a 45 degree roof from the board edge up to the inner face, and a 45 degree taper at the deep end.
+    clear_x, bottom_x, inner = BOARD_X0 - GROOVE_CLEARANCE, GROOVE_SKIN, USB_WALL + CUT
     floor, roof = STANDOFF_TOP - GROOVE_ROOF_GAP, BOARD_TOP + GROOVE_ROOF_GAP
-    # The deep end slopes down at 45 degrees as well, past the board edge: no flat ceiling anywhere.
-    outline = [(x0, floor), (inner, floor), (inner, roof + inner - BOARD_X0), (BOARD_X0, roof), (x0, roof - (BOARD_X0 - x0))]
+    outline = [
+        (bottom_x, floor), (inner, floor), (inner, roof + inner - BOARD_X0), (BOARD_X0, roof),
+        ((clear_x + BOARD_X0) / 2, roof + GROOVE_CLEARANCE / 2), (clear_x, roof), (bottom_x, roof - GROOVE_TAPER),
+    ]
     y0, y1 = BOARD_Y0 - 0.5, BOARD_Y1 + 0.5
     cuts.append(_prism([(x, y0, z) for x, z in outline], (0, 1, 0), y1 - y0))
     # Under the opening the groove runs up into it: no thin sliver of wall between them.
-    cuts.append(Box(x0, inner, opening.y0, opening.y1, floor, opening.z0 + 0.01).solid())
+    cuts.append(Box(bottom_x, inner, opening.y0, opening.y1, floor, opening.z0 + 0.01).solid())
     return cuts
 
 
@@ -665,32 +759,40 @@ def usb_socket_holders() -> dict[str, Box]:
 
 
 @dataclass(frozen=True)
-class CableSupport:
-    shelf: Box
+class CableSaddle:
+    arm: Box
+    cradle: Box
     tie_holes: tuple[Box, Box]
+    tie_loop: Box  # the space the tie takes round the cable and through the cradle
 
 
-def usb_cable_support() -> CableSupport:
-    """Shelf under the plug outside the left wall, with two holes for a tie round plug and shelf."""
-    overmold, _ = usb_plug_boxes(shell_length=USB_PLUG_SHELL_RANGE[0], socket_shift=0.0)
-    y1 = overmold.y0 - USB_SUPPORT_GAP
-    y0 = y1 - USB_SUPPORT_THICKNESS
+def usb_cable_saddle() -> CableSaddle:
+    """An arm out of the left wall below the plug, clear of it, carrying a cradle under the cable past the boot."""
+    farthest, _ = usb_plug_boxes(shell_length=USB_PLUG_SHELL_RANGE[1], socket_shift=0.0)
+    x1 = farthest.x0 - USB_CABLE_FREE_MM
+    x0 = x1 - USB_SADDLE_LENGTH
+    arm_y1 = farthest.y0 - USB_ARM_CLEARANCE
+    arm_y0 = arm_y1 - USB_ARM_THICKNESS
+    cable_bottom = USB_SOCKET_Y - USB_CABLE_D / 2
     hole_w, hole_h = TIE_HOLE
-    x_mid = -USB_SUPPORT_LENGTH_MM / 2
+    x_mid = (x0 + x1) / 2
     below, above = (
-        Box(x_mid - hole_w / 2, x_mid + hole_w / 2, y0 - 0.1, y1 + 0.1, z0, z0 + hole_h)
-        for z0 in (overmold.z0 - 0.25 - hole_h, overmold.z1 + 0.25)
+        Box(x_mid - hole_w / 2, x_mid + hole_w / 2, arm_y0 - 0.1, cable_bottom - USB_SADDLE_GAP + 0.1, z0, z0 + hole_h)
+        for z0 in (USB_AXIS_Z - USB_CABLE_D / 2 - 0.3 - hole_h, USB_AXIS_Z + USB_CABLE_D / 2 + 0.3)
     )
-    shelf = Box(-USB_SUPPORT_LENGTH_MM, 0.0, y0, y1, 0.0, above.z1 + 1.5)
-    return CableSupport(shelf, (below, above))
+    top_z = above.z1 + 1.5
+    arm = Box(x0, 0.0, arm_y0, arm_y1, 0.0, top_z)
+    cradle = Box(x0, x1, arm_y0, cable_bottom - USB_SADDLE_GAP, 0.0, top_z)
+    loop = Box(below.x0, below.x1, arm_y0 - TIE_THICKNESS_MM, USB_SOCKET_Y + USB_CABLE_D / 2 + TIE_THICKNESS_MM,
+               below.z0, above.z1)
+    return CableSaddle(arm, cradle, (below, above), loop)
 
 
 # Openings and places
 
 
 def cable_entries() -> dict[str, Entry]:
-    diameter = SIGNAL_CABLE_D + ENTRY_MARGIN_MM
-    return {name: Entry(name, y, SIGNAL_AXIS_Z, diameter, SIGNAL_CABLE_D) for name, y in ENTRY_Y.items()}
+    return {name: Entry(name, y, SIGNAL_AXIS_Z, CABLE_ENTRY_D, SIGNAL_CABLE_D) for name, y in ENTRY_Y.items()}
 
 
 def tie_anchors() -> dict[str, Box]:
@@ -742,6 +844,14 @@ def antenna_zone(external_antenna: bool | None = None) -> dict[str, Box]:
     return zones
 
 
+def pigtail_coil_zone() -> Box:
+    """Under the lid, below the external antenna's strip and over the lower half of the board: the spare pigtail."""
+    length, width, height = PIGTAIL_COIL
+    y1 = EXTERNAL_ANTENNA_BOX.y0 - 2.5
+    x0 = EXTERNAL_ANTENNA_BOX.x0
+    return Box(x0, x0 + length, y1 - width, y1, BASE_Z - height, BASE_Z)
+
+
 def screw_holes() -> dict[str, Opening]:
     """Two holes for the wall screws: under the board and right of the relay, each reachable with everything in."""
     upper_x = (RELAY_X1 + 6.0 + INNER_X1) / 2 + 0.6
@@ -751,29 +861,84 @@ def screw_holes() -> dict[str, Opening]:
     }
 
 
-def drain_opening() -> Opening:
-    """Round hole through the bottom wall, flush with the back wall, under the board."""
-    return Opening(BOARD_X0 + 48.0, 0.0, BACK + DRAIN_D / 2, DRAIN_D)
+def drain_openings() -> dict[str, Opening]:
+    """Round holes through the bottom wall, flush with the back wall, one each side of the lower wall-screw pad."""
+    pad_x = screw_holes()["lower"].x
+    left_boss = USB_WALL + LID_BOSS_INSET + LID_BOSS_D / 2
+    return {
+        "left": Opening((left_boss + pad_x - MOUNT_PAD[0] / 2) / 2, 0.0, BACK + DRAIN_D / 2, DRAIN_D),
+        "right": Opening(BOARD_X0 + 48.0, 0.0, BACK + DRAIN_D / 2, DRAIN_D),
+    }
 
 
-def _label_solid(text: str, entry: Entry) -> bd.Part:
+def vent_slots() -> dict[str, Vent]:
+    """Slots in the bottom wall, facing down, and louvres high in the right wall that rise inwards."""
+    vents: dict[str, Vent] = {}
+    width, height = VENT_SLOT
+    z0 = MOUNT_PAD_TOP + 1.5
+    for i, x in enumerate((BOARD_X0 + 13.0, BOARD_X0 + 23.0, BOARD_X0 + 44.0, BOARD_X0 + 54.0,
+                           BOARD_X0 + 64.0, BOARD_X0 + 74.0)):
+        outline = ((x - width / 2, -CUT), (x + width / 2, -CUT), (x + width / 2, WALL + 0.2), (x - width / 2, WALL + 0.2))
+        vents[f"low_{i}"] = Vent("low", outline, z0, z0 + height)
+    across, height = VENT_LOUVRE
+    slope = VENT_LOUVRE_RISE / WALL
+    z0 = BASE_Z - LID_LIP_DEPTH - 1.0 - height
+    for i, inner_y in enumerate((RELAY_Y0 + 2.0, RELAY_Y0 + 8.0, RELAY_Y0 + 14.0)):
+        xa, xb = INNER_X1 - 0.5, OUTER_X + 0.5
+        ya, yb = inner_y + 0.5 * slope, inner_y - (xb - INNER_X1) * slope
+        outline = ((xa, ya), (xb, yb), (xb, yb + across), (xa, ya + across))
+        vents[f"high_{i}"] = Vent("high", outline, z0, z0 + height)
+    return vents
+
+
+def _glyph(char: str) -> list[bd.Face]:
+    """One capital in Roboto Bold, with its acute corners filled and its closed counters bridged."""
+    faces = []
+    for face in bd.Text(char, font_size=LABEL_FONT_SIZE, font_path=str(LABEL_FONT_PATH), align=None).faces():
+        if char in LABEL_ROUNDED_LETTERS:
+            grown = bd.offset(face, amount=LABEL_CORNER_ROUND, kind=bd.Kind.ARC).faces()[0]
+            face = bd.offset(grown, amount=-LABEL_CORNER_ROUND, kind=bd.Kind.ARC).faces()[0]
+        if char in LABEL_THINNED:
+            face = bd.offset(face, amount=-LABEL_THINNED[char], kind=bd.Kind.ARC).faces()[0]
+        box = face.bounding_box()
+        for counter in face.inner_wires():
+            centre = counter.bounding_box().center()
+            end = box.min.Y - 1.0 if char in LABEL_BRIDGE_DOWN else box.max.Y + 1.0
+            bridge = bd.Pos(centre.X, (centre.Y + end) / 2) * bd.Rectangle(LABEL_BRIDGE, abs(end - centre.Y))
+            face = max((face - bridge).faces(), key=lambda piece: piece.area)
+        faces.append(face)
+    return faces
+
+
+def _label_letters(text: str) -> bd.Compound:
+    """The text set LABEL_LETTER_GAP apart, centred on the origin."""
+    faces: list[bd.Face] = []
+    cursor = 0.0
+    for char in text:
+        glyph = _glyph(char)
+        box = bd.Compound(glyph).bounding_box()
+        faces += [bd.Pos(cursor - box.min.X, 0) * face for face in glyph]
+        cursor += box.size.X + LABEL_LETTER_GAP
+    letters = bd.Compound(faces)
+    centre = letters.bounding_box().center()
+    return bd.Pos(-centre.X, -centre.Y) * letters
+
+
+def _label_cutter(text: str, entry: Entry) -> bd.Part:
     # Read from the right of the box: capitals stand up along +Y and run towards the garage wall.
-    grown = bd.offset(bd.Text(text, font_size=LABEL_FONT_SIZE, font=LABEL_FONT), amount=LABEL_GROW, kind=bd.Kind.ARC)
-    # Grown letters may touch their neighbours: fuse them in 2D, or the base is not a valid solid.
-    faces = grown.faces()
-    letters = faces[0].fuse(*faces[1:]).clean()
+    letters = _label_letters(text)
     size = letters.bounding_box().size
     centre_y = entry.y + entry.diameter / 2 + LABEL_GAP + size.Y / 2
-    plane = bd.Plane(origin=(OUTER_X, centre_y, entry.z + 2.0), x_dir=(0, 0, -1), z_dir=(1, 0, 0))
-    return plane.location * bd.extrude(letters, amount=LABEL_RELIEF_MM)
+    plane = bd.Plane(origin=(OUTER_X - LABEL_DEPTH_MM, centre_y, (BED_CHAMFER + BASE_Z) / 2), x_dir=(0, 0, -1), z_dir=(1, 0, 0))
+    return plane.location * bd.extrude(letters, amount=LABEL_DEPTH_MM + CUT)
 
 
 def entry_labels() -> dict[str, Label]:
-    """Raised English capitals on the outer face of the right wall, just above each entry."""
+    """English capitals cut into the outer face of the right wall, just above each entry."""
     labels = {}
     for name, entry in cable_entries().items():
-        box = _label_solid(ENTRY_LABEL_TEXT[name], entry).bounding_box()
-        labels[name] = Label(ENTRY_LABEL_TEXT[name], Box(OUTER_X, box.max.X, box.min.Y, box.max.Y, box.min.Z, box.max.Z))
+        box = _label_cutter(ENTRY_LABEL_TEXT[name], entry).bounding_box()
+        labels[name] = Label(ENTRY_LABEL_TEXT[name], Box(box.min.X, OUTER_X, box.min.Y, box.max.Y, box.min.Z, box.max.Z))
     return labels
 
 
@@ -807,41 +972,70 @@ def _mount_pads() -> list[bd.Part]:
     return [_rod_z(h.x, h.y, BACK - 0.1, MOUNT_PAD_TOP, MOUNT_PAD[0]) for h in screw_holes().values()]
 
 
-def _cable_support() -> bd.Part:
-    support = usb_cable_support()
-    shelf = support.shelf
-    part = Box(shelf.x0, shelf.x1 + 0.5, shelf.y0, shelf.y1, shelf.z0, shelf.z1).solid()
-    for tie_hole in support.tie_holes:
+def _cable_saddle() -> bd.Part:
+    saddle = usb_cable_saddle()
+    arm = saddle.arm
+    part = Box(arm.x0, arm.x1 + 0.5, arm.y0, arm.y1, arm.z0, arm.z1).solid() + saddle.cradle.solid()
+    for tie_hole in saddle.tie_holes:
         part -= tie_hole.solid()
     return part
 
 
-def _base_cuts() -> list[bd.Part]:
+def _pilot(screw: Screw, x: float, y: float) -> bd.Part:
+    top = screw.top_z
+    cut = _rod_z(x, y, top - screw.pilot_depth, top + CUT, screw.pilot)
+    if screw.entry:
+        cut += _rod_z(x, y, top - screw.entry_depth, top + CUT, screw.entry)
+        cone = bd.Cone(screw.entry / 2, screw.entry / 2 + LID_PILOT_CHAMFER, LID_PILOT_CHAMFER,
+                       align=(bd.Align.CENTER, bd.Align.CENTER, bd.Align.MIN))
+        cut += bd.Pos(x, y, top - LID_PILOT_CHAMFER) * cone
+        cut += _rod_z(x, y, top, top + CUT, screw.entry + 2 * LID_PILOT_CHAMFER)
+    return cut
+
+
+def _base_cuts(vents: bool) -> list[bd.Part]:
     cuts: list[bd.Part] = _usb_cuts()
     cuts += [_rod_x(e.y, e.z, INNER_X1 - 0.2, OUTER_X + CUT, e.diameter) for e in cable_entries().values()]
     cuts += [tie_tunnel(name).solid() for name in cable_entries()]
-    drain = drain_opening()
-    cuts.append(_rod_y(drain.x, drain.z, -CUT, WALL + 0.2, drain.diameter))
+    cuts += [_rod_y(d.x, d.z, -CUT, WALL + 0.2, d.diameter) for d in drain_openings().values()]
     cuts += [_rod_z(h.x, h.y, -CUT, MOUNT_PAD_TOP + CUT, h.diameter) for h in screw_holes().values()]
     for screw in SCREWS.values():
-        cuts += [_rod_z(x, y, screw.top_z - screw.pilot_depth, screw.top_z + CUT, screw.pilot) for x, y in screw.points]
+        cuts += [_pilot(screw, x, y) for x, y in screw.points]
+    if vents:
+        cuts += [vent.solid() for vent in vent_slots().values()]
     return cuts
 
 
-def build_base() -> bd.Part:
+def build_base(vents: bool | None = None) -> bd.Part:
     base_part = _shell()
     features = [*_lid_bosses(), *_standoffs(), *(a.solid() for a in tie_anchors().values()), *_mount_pads()]
     for feature in features:
         base_part += feature
-    for cutter in _base_cuts():
+    base_part += _cable_saddle()
+    for cutter in _base_cuts(VENTS if vents is None else vents):
         base_part -= cutter
-    base_part += _cable_support()
     for name, entry in cable_entries().items():
-        base_part += _label_solid(ENTRY_LABEL_TEXT[name], entry)
+        base_part -= _label_cutter(ENTRY_LABEL_TEXT[name], entry)
     return base_part
 
 
 # Lid
+
+
+def lid_lip() -> dict[str, Box]:
+    """A lip under the lid inside the four walls, clear of the corner bosses: it locates the lid and stops water."""
+    gap, t, z0 = LID_CLEARANCE, LID_LIP_THICKNESS, BASE_Z - LID_LIP_DEPTH
+    end = LID_BOSS_INSET + LID_BOSS_D / 2 + gap + 0.25
+    x0, x1, y0, y1 = USB_WALL, INNER_X1, WALL, OUTER_Y - WALL
+    # The BOOT hole is close to the left wall: the left lip stops short of it.
+    boot = boot_hole()
+    return {
+        "bottom": Box(x0 + end, x1 - end, y0 + gap, y0 + gap + t, z0, BASE_Z),
+        "top": Box(x0 + end, x1 - end, y1 - gap - t, y1 - gap, z0, BASE_Z),
+        "left_lower": Box(x0 + gap, x0 + gap + t, y0 + end, boot.y0 - LID_WEB_MIN_MM, z0, BASE_Z),
+        "left_upper": Box(x0 + gap, x0 + gap + t, boot.y1 + LID_WEB_MIN_MM, y1 - end, z0, BASE_Z),
+        "right": Box(x1 - gap - t, x1 - gap, y0 + end, y1 - end, z0, BASE_Z),
+    }
 
 
 def build_lid() -> bd.Part:
@@ -850,8 +1044,8 @@ def build_lid() -> bd.Part:
     plate = bd.fillet(plate.edges().filter_by(bd.Axis.Z), CORNER_RADIUS)
     plate = bd.chamfer(plate.edges().group_by(bd.Axis.Z)[-1], BED_CHAMFER)
     lid_part = bd.Pos(0, 0, BASE_Z) * plate
-    for holder in usb_socket_holders().values():
-        lid_part += holder.solid()
+    for block in (*usb_socket_holders().values(), *lid_lip().values()):
+        lid_part += block.solid()
     for x, y in LID_SCREWS:
         lid_part -= _rod_z(x, y, BASE_Z - CUT, OUTER_Z + CUT, SCREWS["lid"].clearance_hole)
     for opening in (led_window(), boot_hole()):
@@ -883,13 +1077,14 @@ def printed_mass_g(part: bd.Part) -> float:
 _COLOURS = {
     "base": "#d9d4c7", "lid": "#b9c4cc", "board": "#3f7d3a", "xiao": "#2b2b2b", "relay_module": "#2a5bd7",
     "kf301": "#2f7fd1", "c1": "#e0b03c", "r": "#c9a27a", "usb_plug": "#555555", "screw": "#9a9a9a",
-    "relay_header_leads": "#8c8c8c",
+    "relay_header_leads": "#8c8c8c", "ferrule": "#d6336c",
     "wire_reed_closed": "#fd7e14", "wire_reed_open": "#2f9e44", "wire_relay_line": "#e03131",
     "wire_internal": "#7048e8", "wire_antenna": "#868e96", "external_antenna": "#f59f00",
 }
 _PREFIX_COLOURS = (
     ("kf301", "kf301"), ("c1_", "c1"), ("r1_", "r"), ("r2_", "r"), ("r3", "r"),
-    ("board_screw", "screw"), ("usb_plug", "usb_plug"), ("xiao", "xiao"), ("board", "board"),
+    ("board_screw", "screw"), ("relay_screw", "screw"), ("ferrule", "ferrule"), ("usb_plug", "usb_plug"),
+    ("xiao", "xiao"), ("board", "board"),
 )
 
 
@@ -906,6 +1101,14 @@ def _colour(name: str) -> str:
 @model
 def base() -> bd.Part:
     part = build_base()
+    part.label, part.color = "base", _COLOURS["base"]
+    return part
+
+
+@model
+def base_vented() -> bd.Part:
+    """The base with vent slots, for a reprint if the bench check finds the XIAO too warm."""
+    part = build_base(vents=True)
     part.label, part.color = "base", _COLOURS["base"]
     return part
 
@@ -933,7 +1136,7 @@ def assembly() -> bd.Compound:
 if __name__ == "__main__":
     out = Path(__file__).resolve().parent / "out"
     out.mkdir(exist_ok=True)
-    for handle, stem in ((base(), "base"), (lid(), "lid")):
+    for handle, stem in ((base(), "base"), (base_vented(), "base-vented"), (lid(), "lid")):
         model.export(handle, out / f"{stem}.step")
         model.export(handle, out / f"{stem}.stl", tolerance=0.02, angle=5)
     whole = assembly()

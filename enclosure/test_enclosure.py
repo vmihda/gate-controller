@@ -15,6 +15,7 @@ import enclosure as enc
 
 EMPTY = 1e-3  # mm^3, below the noise of the boolean operations
 BOARD_SVG = Path(__file__).resolve().parent.parent / "docs" / "device-board.svg"
+DIMENSIONS_MD = Path(__file__).resolve().parent / "dimensions.md"
 
 ENTRY_NAMES = ("reed_closed", "relay", "reed_open")
 ENTRY_TEXT = {"reed_closed": "CLOSED", "relay": "RELAY", "reed_open": "OPEN"}
@@ -41,6 +42,11 @@ def lid() -> bd.Part:
 @pytest.fixture(scope="module")
 def lid_print() -> bd.Part:
     return enc.lid_for_print()
+
+
+@pytest.fixture(scope="module")
+def base_vented() -> bd.Part:
+    return enc.build_base(vents=True)
 
 
 @pytest.fixture(scope="module")
@@ -101,13 +107,30 @@ def test_hole_centres_match_the_board_drawing() -> None:
     svg = BOARD_SVG.read_text(encoding="utf-8")
     board = re.search(r'<rect x="([\d.]+)" y="([\d.]+)" width="([\d.]+)" height="([\d.]+)"[^>]*fill="#eef5e6"', svg)
     assert board is not None
-    origin_x, origin_y, width = float(board[1]), float(board[2]), float(board[3])
+    origin_x, origin_y, width, height = (float(board[i]) for i in range(1, 5))
     scale = width / enc.BOARD_W
-    circles = [(float(cx), float(cy)) for cx, cy in re.findall(r'<circle cx="([\d.]+)" cy="([\d.]+)"', svg)]
+    # The holes of the first board, picked by name: column by its place in the grid, row by its place from the top.
+    holes = [
+        (float(cx), float(cy)) for cx, cy in re.findall(r'<circle cx="([\d.]+)" cy="([\d.]+)" r="0.85"', svg)
+        if origin_x <= float(cx) <= origin_x + width and origin_y <= float(cy) <= origin_y + height
+    ]
+    columns = sorted({round(x, 2) for x, _ in holes})
+    rows = sorted({round(y, 2) for _, y in holes})
+    assert len(columns) == len(enc.HOLE_COLUMNS)
+    # A1 is the hole nearest the top left corner, on the USB-C edge.
+    a1 = min(holes, key=lambda hole: math.dist(hole, (origin_x, origin_y)))
+    assert a1 == (columns[0], rows[0])
+    labels = {
+        letter: float(x) for x, letter in re.findall(r'<text x="([\d.]+)" y="28.4"[^>]*>([A-Z])</text>', svg)
+        if origin_x <= float(x) <= origin_x + width
+    }
     for name in ("A1", "M1", "U1", "B22", "U22"):
+        column, row = name[0], int(name[1:])
+        drawn = (columns[enc.HOLE_COLUMNS.index(column)], rows[row - 1])
+        assert drawn in {(round(x, 2), round(y, 2)) for x, y in holes}, name
+        assert labels[column] == pytest.approx(drawn[0], abs=0.02), name
         bx, by = enc.hole(name)
-        expected = (origin_x + scale * bx, origin_y + scale * by)
-        assert min(math.dist(expected, circle) for circle in circles) < 0.02, name
+        assert (origin_x + scale * bx, origin_y + scale * by) == pytest.approx(drawn, abs=0.02), name
 
 
 # Size and printing
@@ -153,6 +176,23 @@ def test_lid_closes_without_colliding_with_base(base: bd.Part, lid: bd.Part) -> 
         assert overlap(lid, screw) < EMPTY
 
 
+def test_lid_lip_keeps_the_lid_in_place(base: bd.Part, lid: bd.Part) -> None:
+    clearance = enc.LID_CLEARANCE
+    # Measured: the lid slides no further than its clearance in any direction across the box.
+    for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+        free = bd.Pos(dx * (clearance - 0.05), dy * (clearance - 0.05), 0) * lid
+        stopped = bd.Pos(dx * (clearance + 0.15), dy * (clearance + 0.15), 0) * lid
+        assert overlap(base, free) < EMPTY, (dx, dy)
+        assert overlap(base, stopped) > EMPTY, (dx, dy)
+    # The lip reaches down inside the walls all round, so water on the seam meets a wall.
+    depth = enc.LID_LIP_DEPTH
+    for side in enc.lid_lip().values():
+        assert solid_in(lid, side) == pytest.approx(side.volume, rel=1e-3)
+        assert side.z0 == pytest.approx(enc.BASE_Z - depth)
+        assert side.x1 - side.x0 >= enc.LID_WEB_MIN_MM - 1e-6 and side.y1 - side.y0 >= enc.LID_WEB_MIN_MM - 1e-6
+    assert {name.split("_")[0] for name in enc.lid_lip()} == {"bottom", "top", "left", "right"}
+
+
 # Parts, wires and plastic
 
 
@@ -194,27 +234,48 @@ def test_envelopes_include_parts_plug_and_wires(envelopes: dict[str, bd.Shape], 
 # Cable entries and wiring
 
 
+def entry_hole(base: bd.Part, terminal: bd.BoundBox) -> bd.BoundBox:
+    """The hole in the right wall level with a terminal, measured inside the wall, behind the labels."""
+    slab = enc.Box(enc.INNER_X1 + 0.1, enc.OUTER_X - enc.LABEL_DEPTH_MM - 0.1,
+                   terminal.min.Y - 1.0, terminal.max.Y + 1.0, enc.BACK + 0.1, enc.BASE_Z - 0.5)
+    hole = slab.solid() - base
+    assert hole is not None and hole.volume > EMPTY
+    return hole.bounding_box()
+
+
+def test_cable_entry_size_follows_the_measured_cable() -> None:
+    measured = enc.SIGNAL_CABLE_D_MEASURED
+    expected = enc.UNMEASURED_ENTRY_D if measured is None else measured + enc.ENTRY_MARGIN_MM
+    assert enc.CABLE_ENTRY_D == pytest.approx(expected)
+    assert enc.ENTRY_MARGIN_MM == pytest.approx(0.5)
+    assert enc.UNMEASURED_ENTRY_D == pytest.approx(7.0)
+
+
 @pytest.mark.parametrize("name", ENTRY_NAMES)
 def test_cable_entry_not_smaller_than_cable_with_margin(name: str, base: bd.Part, lid: bd.Part) -> None:
     entry = enc.cable_entries()[name]
     needed = entry.cable_diameter + enc.ENTRY_MARGIN_MM
-    passage = rod_along_x(entry.y, entry.z, enc.INNER_X1, enc.OUTER_X + 1.0, needed)
+    passage = rod_along_x(entry.y, entry.z, enc.INNER_X1 - 1.0, enc.OUTER_X + 1.0, needed)
     assert overlap(base, passage) < EMPTY
     assert overlap(lid, passage) < EMPTY
-    # The hole as built is at least that wide: plastic starts just outside the needed circle.
-    ring = rod_along_x(entry.y, entry.z, enc.INNER_X1 + 0.1, enc.OUTER_X - 0.1, needed + 4.0)
-    assert overlap(base, ring) > EMPTY
 
 
 @pytest.mark.parametrize("name", ENTRY_NAMES)
-def test_entry_straight_in_front_of_its_terminal(name: str) -> None:
-    entry = enc.cable_entries()[name]
-    terminal = enc.TERMINALS[name]
-    # In the right wall, level with the middle of its own terminal, so the cable runs straight in.
-    assert entry.y == pytest.approx((terminal.y0 + terminal.y1) / 2)
-    cable = {wire.name: wire for wire in enc.WIRES}[f"cable_{name}"]
-    assert all(point[1] == pytest.approx(entry.y) for point in cable.points)
-    assert cable.points[0][0] > enc.OUTER_X > enc.INNER_X1 > cable.points[-1][0] > terminal.x1
+def test_entry_straight_in_front_of_its_terminal(name: str, base: bd.Part, envelopes: dict[str, bd.Shape]) -> None:
+    terminal = envelopes[f"kf301_{name}"].bounding_box()
+    hole = entry_hole(base, terminal)
+    # Measured in the wall: the hole is level with the middle of its own terminal and as wide as the entry.
+    centre_y = (hole.min.Y + hole.max.Y) / 2
+    assert centre_y == pytest.approx((terminal.min.Y + terminal.max.Y) / 2, abs=0.05)
+    assert hole.size.Y == pytest.approx(enc.CABLE_ENTRY_D, abs=0.05)
+    assert hole.size.Z == pytest.approx(enc.CABLE_ENTRY_D, abs=0.05)
+    # The cable runs straight along X from outside the wall to past its tie, level with the hole.
+    cable = envelopes[f"wire_cable_{name}"].bounding_box()
+    assert cable.size.Y == pytest.approx(enc.SIGNAL_CABLE_D, abs=0.01)
+    assert cable.size.Z == pytest.approx(enc.SIGNAL_CABLE_D, abs=0.01)
+    assert (cable.min.Y + cable.max.Y) / 2 == pytest.approx(centre_y, abs=0.05)
+    assert (cable.min.Z + cable.max.Z) / 2 == pytest.approx((hole.min.Z + hole.max.Z) / 2, abs=0.05)
+    assert cable.max.X > enc.OUTER_X and cable.min.X > terminal.max.X
 
 
 @pytest.mark.parametrize("name", ENTRY_NAMES)
@@ -270,14 +331,52 @@ def test_wire_bend_radius_not_below_minimum(wire: enc.Wire) -> None:
     assert all(arc.radius >= minimum - 1e-6 for arc in arcs)
 
 
-@pytest.mark.parametrize("wire", [w for w in enc.WIRES if w.cut_length is not None], ids=lambda wire: wire.name)
-def test_wire_cut_length_has_slack(wire: enc.Wire) -> None:
-    # The wire is cut longer than its route, so no terminal, pin or solder joint takes a pull.
-    assert wire.cut_length >= enc.wire_path(wire).length * (1 + enc.MIN_SLACK_RATIO)
+def routed_length(envelope: bd.Shape, wire: enc.Wire) -> float:
+    """Length of a wire measured on its swept envelope: volume over cross-section."""
+    return envelope.volume / (math.pi * wire.diameter ** 2 / 4)
 
 
-def test_every_core_and_hookup_wire_has_a_cut_length() -> None:
-    assert all(wire.cut_length is not None for wire in enc.WIRES if wire.kind in ("core", "hookup"))
+def test_cut_table_covers_the_measured_routes(envelopes: dict[str, bd.Shape]) -> None:
+    # The table in dimensions.md is what gets cut: each length covers the route measured in the model plus 10 %.
+    text = DIMENSIONS_MD.read_text(encoding="utf-8")
+    table = {name: float(cut) for name, cut in re.findall(r"^\| `(relay_\w+)` \|[^|\n]*\|[^|\n]*\| (\d+) \|", text, re.M)}
+    hookups = [wire for wire in enc.WIRES if wire.kind == "hookup"]
+    assert set(table) == {wire.name for wire in hookups}
+    short = {
+        wire.name: (table[wire.name], round(route, 1))
+        for wire in hookups
+        if table[wire.name] < (route := routed_length(envelopes[f"wire_{wire.name}"], wire)) * (1 + enc.MIN_SLACK_RATIO)
+    }
+    assert short == {}
+    assert all(table[wire.name] == wire.cut_length for wire in hookups)
+    # Cores: the jacket comes off far enough for the longest core route with slack, its ferrule and barrel.
+    strip = re.search(r"Оболочку снять на (\d+) мм", text)
+    assert strip is not None and float(strip[1]) == enc.JACKET_STRIP_MM
+    longest = max(routed_length(envelopes[f"wire_{w.name}"], w) for w in enc.WIRES if w.kind == "core")
+    assert enc.JACKET_STRIP_MM >= longest * (1 + enc.MIN_SLACK_RATIO) + enc.FERRULE_COLLAR + enc.FERRULE_BARREL
+    core = re.search(r"жилы зачистить на (\d+) мм", text)
+    assert core is not None and float(core[1]) == enc.CORE_STRIP_MM == enc.FERRULE_BARREL
+
+
+@pytest.mark.parametrize("wire", [w for w in enc.WIRES if w.kind == "core"], ids=lambda wire: wire.name)
+def test_core_ends_in_a_ferrule_straight_out_of_its_terminal(wire: enc.Wire, envelopes: dict[str, bd.Shape]) -> None:
+    cable, pin = wire.name.removeprefix("core_").rsplit("_", 1)
+    terminal = envelopes[f"kf301_{cable}"].bounding_box()
+    ferrule = envelopes[f"ferrule_{cable}_{pin}"].bounding_box()
+    # The rigid collar stands straight out of the terminal at its own screw.
+    assert ferrule.min.X == pytest.approx(terminal.max.X, abs=0.05)
+    assert ferrule.size.X == pytest.approx(enc.FERRULE_COLLAR, abs=0.05)
+    assert (ferrule.min.Y + ferrule.max.Y) / 2 == pytest.approx(enc.hole_xy(enc.TERMINAL_PINS[cable][pin])[1], abs=0.05)
+    # The core enters the collar along its axis, and bends only before it.
+    path = enc.wire_path(wire)
+    end, tangent = path @ 1, path % 1
+    assert abs(end.X - ferrule.max.X) <= 0.1
+    assert abs(tangent.X) > 0.999
+    assert enc.CORE_RUN >= 15.0
+
+
+def test_every_hookup_wire_has_a_cut_length() -> None:
+    assert all(wire.cut_length is not None for wire in enc.WIRES if wire.kind == "hookup")
 
 
 # USB-C socket in the wall
@@ -329,12 +428,54 @@ def test_board_held_near_usb_edge(base: bd.Part, envelopes: dict[str, bd.Shape])
         assert groove.x0 - board.min.X <= enc.RETENTION_MAX_DISTANCE_MM
         assert board.min.X - groove.x0 == pytest.approx(enc.GROOVE_CLEARANCE)
         # Plastic above and below the edge: it can neither lift nor drop.
-        above = enc.Box(groove.x0, board.min.X, groove.y0, groove.y1, enc.BOARD_TOP + enc.GROOVE_ROOF_GAP, enc.BOARD_TOP + 2.0)
+        # (over the clearance the roof peaks to half the clearance higher, so that no ceiling prints flat)
+        above = enc.Box(groove.x0, board.min.X, groove.y0, groove.y1,
+                        enc.BOARD_TOP + enc.GROOVE_ROOF_GAP + enc.GROOVE_CLEARANCE / 2, enc.BOARD_TOP + 2.0)
         below = enc.Box(groove.x0, enc.USB_WALL, groove.y0, groove.y1, enc.STANDOFF_TOP - 1.5, enc.STANDOFF_TOP - enc.GROOVE_ROOF_GAP)
         assert solid_in(base, above) == pytest.approx(above.volume, rel=1e-3)
         assert solid_in(base, below) == pytest.approx(below.volume, rel=1e-3)
     # Together the two stretches hold most of the edge; the opening takes the rest.
     assert sum(g.y1 - g.y0 for g in held.values()) >= 0.6 * enc.BOARD_W
+
+
+def test_board_goes_in_beside_its_place_and_sits_on_its_screws(base: bd.Part) -> None:
+    parts = enc.board_assembly()
+    offset = enc.BOARD_INSERT_OFFSET_MM
+    # Lowered from the open front beside its place: nothing of the base in the way down to the standoffs.
+    for name, part in parts.items():
+        box = part.bounding_box()
+        drop = enc.Box(box.min.X + offset, box.max.X + offset, box.min.Y, box.max.Y, box.min.Z, enc.BASE_Z + 1.0)
+        assert solid_in(base, drop) < EMPTY, name
+    # Slid left, it is placed by its two screws, not by the groove: across the play of the screws in their
+    # holes the edge moves freely, with the full roof gap, up to the groove clearance.
+    screw = enc.SCREWS["board"]
+    play = (screw.clearance_hole - screw.diameter) / 2
+    assert 0.0 < play < enc.GROOVE_CLEARANCE
+    plate = parts["board"]
+    for shift in (offset, 0.0, -play, -enc.GROOVE_CLEARANCE + 0.02):
+        assert overlap(base, bd.Pos(shift, 0, 0) * plate) < EMPTY, shift
+    # Measured: wherever the screws put it, the edge in the groove keeps the full roof gap on every side.
+    edge = plate & enc.Box(-1.0, enc.USB_WALL, enc.BOARD_Y0 - 1.0, enc.BOARD_Y1 + 1.0, 0.0, enc.BASE_Z).solid()
+    for shift in (0.0, -play):
+        assert (bd.Pos(shift, 0, 0) * edge).distance_to(base) >= enc.GROOVE_ROOF_GAP - 0.01, shift
+    # Pushed on, it would meet the bottom of the groove: that is a stop, not the place.
+    assert overlap(base, bd.Pos(-(enc.GROOVE_CLEARANCE + enc.GROOVE_TAPER) - 0.1, 0, 0) * plate) > EMPTY
+
+
+def test_socket_led_and_boot_follow_the_xiao() -> None:
+    xiao, socket = enc.XIAO_BOX, enc.USB_SOCKET
+    # Measuring the XIAO on its headers moves the socket, the LED and BOOT with it: offsets from the Seeed board.
+    assert (socket.y0 + socket.y1) / 2 - (xiao.y0 + xiao.y1) / 2 == pytest.approx(enc.KICAD_USB_Y - enc.KICAD_XIAO_CENTRE[1])
+    assert xiao.x0 - socket.x0 == pytest.approx(enc.USB_SOCKET_OVERHANG)
+    assert enc.USB_SOCKET_OVERHANG == pytest.approx(enc.KICAD_USB_FRONT - enc.KICAD_XIAO_USB_END)
+    assert socket.z0 == pytest.approx(enc.XIAO_TOP)
+    for box in (enc.LED_BOX, enc.BOOT_BOX, enc.XIAO_ANTENNA):
+        assert box.z0 == pytest.approx(enc.XIAO_TOP)
+        assert xiao.x0 <= box.x0 and box.x1 <= xiao.x1 and xiao.y0 <= box.y0 and box.y1 <= xiao.y1
+    if not enc.XIAO_MEASURED:
+        # Unmeasured: the XIAO centred on its header rows M and U, rows 1 to 7.
+        assert enc.XIAO_CENTRE_BX == pytest.approx((enc.hole("M1")[0] + enc.hole("U1")[0]) / 2, abs=0.005)
+        assert enc.XIAO_USB_END_BY == pytest.approx((enc.hole("M1")[1] + enc.hole("M7")[1]) / 2 - enc.XIAO_L / 2, abs=0.005)
 
 
 def test_usb_backstop_and_hold_down_present_and_clear(lid: bd.Part, envelopes: dict[str, bd.Shape]) -> None:
@@ -345,7 +486,10 @@ def test_usb_backstop_and_hold_down_present_and_clear(lid: bd.Part, envelopes: d
     over = enc.Box(socket.x0 + 1.0, socket.x1, socket.y0, socket.y1, socket.z1, socket.z1 + 3.0)
     assert bounds_of(lid, behind).min.X - socket.x1 == pytest.approx(enc.USB_BACKSTOP_GAP, abs=0.01)
     assert bounds_of(lid, over).min.Z - socket.z1 == pytest.approx(enc.USB_HOLD_DOWN_GAP, abs=0.01)
-    assert enc.USB_BACKSTOP_GAP >= 0.5 and enc.USB_HOLD_DOWN_GAP >= 0.5
+    # 0.2 mm once the XIAO is measured on its headers, 0.5 mm for a build that is not.
+    assert enc.HOLDER_GAP_MEASURED == pytest.approx(0.2) and enc.HOLDER_GAP_UNMEASURED == pytest.approx(0.5)
+    expected = enc.HOLDER_GAP_MEASURED if enc.XIAO_MEASURED else enc.HOLDER_GAP_UNMEASURED
+    assert enc.USB_BACKSTOP_GAP == expected and enc.USB_HOLD_DOWN_GAP == expected
     for box in holders.values():
         assert solid_in(lid, box) == pytest.approx(box.volume, rel=1e-3)
     # Clear of the antenna zone, the LED light and the BOOT pin; the lid web to the openings is 3 perimeters.
@@ -383,18 +527,47 @@ def test_hookup_wires_keep_away_from_lid_holders(envelopes: dict[str, bd.Shape])
     assert too_close == {}
 
 
-def test_usb_cable_tie_point_outside_opening(base: bd.Part) -> None:
-    support = enc.usb_cable_support()
-    shelf = support.shelf
-    overmold, _ = enc.usb_plug_boxes(shell_length=enc.USB_PLUG_SHELL_RANGE[0], socket_shift=0.0)
-    # A shelf outside the left wall, right under the plug, long enough for a tie round plug and shelf.
-    assert shelf.x1 <= 0.0 + 1e-6 and shelf.x1 - shelf.x0 >= enc.USB_SUPPORT_LENGTH_MM
-    assert shelf.z0 <= overmold.z0 and shelf.z1 >= overmold.z1
-    assert 0.0 < overmold.y0 - shelf.y1 <= 1.0
-    assert solid_in(base, shelf) >= 0.7 * shelf.volume
-    for tie_hole in support.tie_holes:
+@pytest.mark.parametrize("shell", enc.USB_PLUG_SHELL_RANGE, ids=["short_shell", "long_shell"])
+@pytest.mark.parametrize("shift", [0.0, enc.USB_BACKSTOP_GAP], ids=["socket_in_place", "socket_on_backstop"])
+def test_usb_cable_tied_behind_the_plug_never_round_it(shell: float, shift: float, base: bd.Part) -> None:
+    # Floors for the two design clearances: a millimetre off the overmold, 3 mm of free cable before the tie.
+    assert enc.USB_ARM_CLEARANCE >= 1.0 and enc.USB_CABLE_FREE_MM >= 3.0
+    overmold, _ = enc.usb_plug_boxes(shell_length=shell, socket_shift=shift)
+    plug = overmold.solid()
+    saddle = enc.usb_cable_saddle()
+    # Nothing outside the left wall presses on the plug: all plastic there keeps clear of the overmold.
+    outside = base & enc.Box(-80.0, -0.01, -20.0, enc.OUTER_Y + 20.0, -1.0, enc.BASE_Z + 1.0).solid()
+    assert outside is not None and outside.volume > EMPTY
+    assert outside.distance_to(plug) >= enc.USB_ARM_CLEARANCE - 0.01
+    # The tie and the saddle hold the flexible cable past the boot, with free cable in between.
+    at_cable = outside & enc.Box(-80.0, 0.0, overmold.y0, overmold.y1, overmold.z0, overmold.z1).solid()
+    assert at_cable is not None and at_cable.distance_to(plug) >= enc.USB_CABLE_FREE_MM - 0.01
+    assert saddle.tie_loop.solid().distance_to(plug) >= enc.USB_CABLE_FREE_MM - 0.01
+    assert overlap(saddle.tie_loop.solid(), plug) < EMPTY
+
+
+def test_usb_cable_saddle_carries_the_cable(base: bd.Part) -> None:
+    saddle = enc.usb_cable_saddle()
+    cable_y, cable_z = enc.USB_SOCKET_Y, enc.USB_AXIS_Z
+    bottom = cable_y - enc.USB_CABLE_D / 2
+    # The cable lies on the cradle as it hangs: the cradle top meets its underside, and does not lift it.
+    probe = enc.Box(saddle.cradle.x0 + 0.1, saddle.cradle.x1 - 0.1, bottom - 3.0, bottom + 3.0, cable_z - 1.0, cable_z + 1.0)
+    top = bounds_of(base, probe).max.Y
+    assert 0.0 <= bottom - top <= 0.3
+    # The cable passes from the boot over the cradle without touching plastic.
+    overmold, _ = enc.usb_plug_boxes(shell_length=enc.USB_PLUG_SHELL_RANGE[1], socket_shift=0.0)
+    cable = rod_along_x(cable_y, cable_z, saddle.cradle.x0 - 5.0, overmold.x0, enc.USB_CABLE_D)
+    assert overlap(base, cable) < EMPTY
+    # Two open holes through the cradle, one each side of the cable, for a tie round cable and cradle.
+    for tie_hole in saddle.tie_holes:
         assert solid_in(base, tie_hole) < EMPTY
-        assert tie_hole.y0 <= shelf.y0 and tie_hole.y1 >= shelf.y1
+        assert tie_hole.y0 <= saddle.cradle.y0 and tie_hole.y1 >= saddle.cradle.y1
+        assert saddle.cradle.x0 < tie_hole.x0 and tie_hole.x1 < saddle.cradle.x1
+        assert tie_hole.x1 - tie_hole.x0 >= enc.TIE_WIDTH_MM + 0.4
+        assert tie_hole.z1 - tie_hole.z0 >= enc.TIE_THICKNESS_MM + 0.4
+    below, above = sorted(saddle.tie_holes, key=lambda h: h.z0)
+    assert below.z1 <= cable_z - enc.USB_CABLE_D / 2 and above.z0 >= cable_z + enc.USB_CABLE_D / 2
+    assert solid_in(base, saddle.cradle) >= 0.7 * saddle.cradle.volume
 
 
 # Access from outside and with the lid off
@@ -450,26 +623,30 @@ def test_sticker_pad_is_flat_and_large_enough(lid: bd.Part) -> None:
     assert solid_in(lid, above) < EMPTY
 
 
-def test_entry_labels_on_outer_wall_next_to_their_entries(base: bd.Part) -> None:
+def test_entry_labels_debossed_next_to_their_entries(base: bd.Part) -> None:
     labels = enc.entry_labels()
     entries = enc.cable_entries()
     assert {name: label.text for name, label in labels.items()} == ENTRY_TEXT
+    assert enc.LABEL_FONT_PATH.is_file()
+    # Cut into the outer face of the right wall: nothing stands out of it.
+    assert base.bounding_box().max.X <= enc.OUTER_X + 1e-6
+    voids = {}
     for name, label in labels.items():
         box = label.box
-        # Raised on the outer face of the right wall, where the cables come in.
-        assert box.x0 == pytest.approx(enc.OUTER_X)
-        assert box.x1 - box.x0 >= enc.LABEL_RELIEF_MM - 1e-6
-        assert solid_in(base, box) >= 0.15 * box.volume
-        # Letters about 4 mm high, beside its own entry and nearer to it than to any other.
-        assert box.y1 - box.y0 >= enc.LABEL_HEIGHT_MM - 0.3
-        centre_y = (box.y0 + box.y1) / 2
-        nearest = min(entries, key=lambda other: abs(entries[other].y - centre_y))
-        assert nearest == name
+        skin = enc.Box(enc.OUTER_X - 1.0, enc.OUTER_X - 0.01, box.y0 - 0.5, box.y1 + 0.5, box.z0 - 0.5, box.z1 + 0.5)
+        void = skin.solid() - base
+        assert void is not None and void.volume > EMPTY
+        found = voids[name] = void.bounding_box()
+        assert 0.4 <= enc.OUTER_X - found.min.X <= 0.6
+        # Letters about 5 mm high, beside their own entry and nearer to it than to any other.
+        assert found.size.Y >= enc.LABEL_HEIGHT_MM - 0.3
+        centre_y = (found.min.Y + found.max.Y) / 2
+        assert min(entries, key=lambda other: abs(entries[other].y - centre_y)) == name
         hole_edge = entries[name].y + entries[name].diameter / 2
-        assert 0.0 < box.y0 - hole_edge <= enc.LABEL_MAX_DISTANCE_MM
-        assert 0.0 < box.z0 and box.z1 < enc.BASE_Z
-    for first, second in combinations(labels.values(), 2):
-        assert overlap(first.box.solid(), second.box.solid()) < EMPTY
+        assert 0.0 < found.min.Y - hole_edge <= enc.LABEL_MAX_DISTANCE_MM
+        assert 0.0 < found.min.Z and found.max.Z < enc.BASE_Z
+    for first, second in combinations(voids.values(), 2):
+        assert first.max.Y < second.min.Y or second.max.Y < first.min.Y
     # Nothing raised on the floor of the base: no up-facing face just above it but the bottoms of pilot holes.
     floor = enc.Box(enc.USB_WALL, enc.INNER_X1, enc.WALL, enc.OUTER_Y - enc.WALL, enc.BACK, enc.BACK + 0.5)
     pilots = [(x, y) for screw in enc.SCREWS.values() for x, y in screw.points]
@@ -489,7 +666,11 @@ def test_back_tape_area_not_below_minimum(base: bd.Part) -> None:
     assert enc.back_tape_area_mm2(base) >= enc.MIN_TAPE_AREA_MM2
 
 
-def test_two_screw_holes_in_back_wall_clear_of_parts(base: bd.Part, envelopes: dict[str, bd.Shape]) -> None:
+@pytest.mark.parametrize("external", [False, True], ids=["builtin", "external"])
+def test_two_screw_holes_in_back_wall_clear_of_parts(external: bool, base: bd.Part, request: pytest.FixtureRequest) -> None:
+    envelopes: dict[str, bd.Shape] = request.getfixturevalue("envelopes_external" if external else "envelopes")
+    if external:
+        envelopes = {**envelopes, "pigtail_coil": enc.pigtail_coil_zone().solid()}
     holes = enc.screw_holes()
     assert len(holes) == 2
     for hole in holes.values():
@@ -502,6 +683,42 @@ def test_two_screw_holes_in_back_wall_clear_of_parts(base: bd.Part, envelopes: d
         assert hits == set()
     first, second = holes.values()
     assert math.dist((first.x, first.y), (second.x, second.y)) >= 0.5 * enc.OUTER_Y
+
+
+@pytest.mark.parametrize("kind", ["board", "relay", "lid"])
+def test_screw_shank_passes_its_hole_and_the_head_does_not(kind: str) -> None:
+    screw = enc.SCREWS[kind]
+    assert screw.diameter < screw.clearance_hole < screw.head
+
+
+@pytest.mark.parametrize("kind", ["board", "relay"])
+def test_screw_heads_and_screwdriver_have_room(kind: str, base: bd.Part, envelopes: dict[str, bd.Shape]) -> None:
+    screw = enc.SCREWS[kind]
+    own = f"{kind}_screw_"
+    assert sum(name.startswith(own) for name in envelopes) == len(screw.points)
+    for x, y in screw.points:
+        # From the clamped part up past the open front: room for the head and a screwdriver no wider than it.
+        column = rod_along_z(x, y, screw.top_z + screw.clamped + 0.01, enc.BASE_Z + 20.0, screw.head + enc.SCREWDRIVER_EXTRA_MM)
+        assert overlap(base, column) < EMPTY
+        hits = {name for name, envelope in envelopes.items() if not name.startswith(own) and overlap(envelope, column) >= EMPTY}
+        assert hits == set(), (x, y)
+
+
+def test_lid_screw_pilot_is_stepped_and_chamfered(base: bd.Part) -> None:
+    screw = enc.SCREWS["lid"]
+    # 2.2 to 2.3 mm for a 3 mm screw, with a lead-in at the top of the boss so the first layers do not split.
+    assert 2.2 <= screw.pilot <= 2.3
+    assert screw.entry > screw.diameter and screw.entry_depth >= 1.0
+    for x, y in screw.points:
+        top = screw.top_z
+        lead_in = rod_along_z(x, y, top - screw.entry_depth + 0.05, top + 0.5, screw.entry)
+        assert overlap(base, lead_in) < EMPTY
+        ring = rod_along_z(x, y, top - screw.pilot_depth + 0.5, top - screw.entry_depth - 0.6, screw.entry) - rod_along_z(
+            x, y, top - screw.pilot_depth, top, screw.pilot + 0.05
+        )
+        assert overlap(base, ring) == pytest.approx(ring.volume, rel=1e-3)
+        # The chamfer opens the lead-in wider still at the very top.
+        assert overlap(base, rod_along_z(x, y, top - 0.1, top + 0.5, screw.entry + 0.6)) < EMPTY
 
 
 @pytest.mark.parametrize("kind", ["board", "relay", "lid"])
@@ -520,15 +737,27 @@ def test_screws_do_not_bottom_out_or_pull_through(kind: str, base: bd.Part) -> N
         assert overlap(base, under) == pytest.approx(under.volume, rel=1e-3)
 
 
-def test_drain_opening_at_the_lowest_point(base: bd.Part) -> None:
-    drain = enc.drain_opening()
-    assert drain.diameter >= enc.MIN_DRAIN_MM
-    assert overlap(base, rod_along_y(drain.x, drain.z, -1.0, enc.WALL, drain.diameter)) < EMPTY
-    # Through the bottom wall, its lower edge flush with the back wall, where water running down collects.
-    assert drain.z - drain.diameter / 2 == pytest.approx(enc.BACK, abs=0.05)
-    # No plastic on the floor around it that would hold water back.
-    sill = enc.Box(drain.x - drain.diameter, drain.x + drain.diameter, enc.WALL, enc.WALL + 3.0, enc.BACK, drain.z)
-    assert solid_in(base, sill) < EMPTY
+def test_every_stretch_of_the_floor_edge_drains(base: bd.Part) -> None:
+    drains = enc.drain_openings()
+    for drain in drains.values():
+        assert drain.diameter >= enc.MIN_DRAIN_MM
+        assert overlap(base, rod_along_y(drain.x, drain.z, -1.0, enc.WALL, drain.diameter)) < EMPTY
+        # Through the bottom wall, its lower edge flush with the back wall, where water running down collects.
+        assert drain.z - drain.diameter / 2 == pytest.approx(enc.BACK, abs=0.05)
+    # Along the whole inner edge of the bottom wall: every stretch between bosses and pads that dam it has a drain.
+    strip = enc.Box(enc.USB_WALL, enc.INNER_X1, enc.WALL + 0.05, enc.WALL + 1.0, enc.BACK + 0.05, enc.BACK + 1.0)
+    dams = base & strip.solid()
+    blocked = sorted((solid.bounding_box().min.X, solid.bounding_box().max.X) for solid in dams.solids()) if dams else []
+    stretches, x = [], strip.x0
+    for x0, x1 in blocked:
+        if x0 - x > 0.5:
+            stretches.append((x, x0))
+        x = max(x, x1)
+    if strip.x1 - x > 0.5:
+        stretches.append((x, strip.x1))
+    assert stretches
+    undrained = [(round(a, 1), round(b, 1)) for a, b in stretches if not any(a < d.x < b for d in drains.values())]
+    assert undrained == []
 
 
 @pytest.mark.parametrize("external", [False, True], ids=["builtin", "external"])
@@ -551,3 +780,48 @@ def test_antenna_zone_is_clear(external: bool, base: bd.Part, lid: bd.Part) -> N
             if name not in allowed and (volume := overlap(shape, zone.solid())) >= EMPTY
         }
         assert hits == {}, zone_name
+    if external:
+        # Room under the lid for the spare length of a 100-150 mm pigtail, outside both keep-outs.
+        coil = enc.pigtail_coil_zone()
+        loop = 2 * enc.MIN_BEND_RATIO["coax"] * enc.COAX_D + 2 * enc.COAX_D
+        assert min(coil.x1 - coil.x0, coil.y1 - coil.y0) >= loop
+        assert coil.z1 - coil.z0 >= 2 * enc.COAX_D
+        assert all(overlap(coil.solid(), zone.solid()) < EMPTY for zone in zones.values())
+        hits = {
+            name for name, shape in {"base": base, "lid": lid, **envelopes}.items()
+            if name != "wire_antenna_cable" and overlap(shape, coil.solid()) >= EMPTY
+        }
+        assert hits == set()
+
+
+# Vents (model option)
+
+
+def test_vents_open_low_and_high_and_keep_water_out(base: bd.Part, base_vented: bd.Part) -> None:
+    assert enc.VENTS is False
+    assert len(base_vented.solids()) == 1 and base_vented.is_valid
+    vents = enc.vent_slots()
+    assert {vent.kind for vent in vents.values()} == {"low", "high"}
+    keep_away = {
+        **{f"entry_{n}": rod_along_x(e.y, e.z, enc.INNER_X1 - 1, enc.OUTER_X + 1, e.diameter) for n, e in enc.cable_entries().items()},
+        "usb_opening": enc.usb_opening().solid(),
+        "antenna": enc.antenna_zone(external_antenna=True)["builtin"].solid(),
+    }
+    for name, vent in vents.items():
+        slot = vent.solid()
+        assert overlap(base_vented, slot) < EMPTY, name
+        assert overlap(base, slot) > EMPTY, name
+        assert all(slot.distance_to(shape) >= enc.VENT_KEEP_AWAY_MM - 1e-6 for shape in keep_away.values()), name
+        box = slot.bounding_box()
+        assert box.max.Z <= enc.BASE_Z - enc.LID_LIP_DEPTH - 0.5
+        if vent.kind == "low":
+            # Through the bottom wall, facing down: water from above cannot reach it.
+            assert box.min.Y < 0.0 and box.max.Y <= enc.WALL + 0.5
+        else:
+            # High in the right wall, rising inwards: no level or falling line passes through the wall.
+            assert box.min.Y > enc.OUTER_Y / 2 and box.min.X < enc.OUTER_X and box.max.X > enc.INNER_X1
+            z = (box.min.Z + box.max.Z) / 2
+            for i in range(11):
+                y = box.min.Y + (box.max.Y - box.min.Y) * i / 10
+                ray = rod_along_x(y, z, enc.INNER_X1 - 0.5, enc.OUTER_X + 0.5, 0.05)
+                assert overlap(base_vented, ray) > 0.0, (name, y)
