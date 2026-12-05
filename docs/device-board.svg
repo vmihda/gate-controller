@@ -1067,9 +1067,9 @@
 <circle cx="106.1" cy="41.58" r="1.15" fill="#c92a2a" stroke="#212529" stroke-width="0.25"/>
 <circle cx="106.1" cy="41.58" r="2.0" fill="none" stroke="#c92a2a" stroke-width="0.4" stroke-dasharray="0.8 0.5"/>
 <text x="108.5" y="37.38" font-size="1.9" text-anchor="end" fill="#c92a2a" font-weight="bold" stroke="#ffffff" stroke-width="0.6" paint-order="stroke" stroke-linejoin="round">VCC реле</text>
-<circle cx="90.86" cy="82.22" r="1.15" fill="#212529" stroke="#212529" stroke-width="0.25"/>
-<circle cx="90.86" cy="82.22" r="2.0" fill="none" stroke="#212529" stroke-width="0.4" stroke-dasharray="0.8 0.5"/>
-<text x="93.26" y="83.02" font-size="1.9" text-anchor="start" fill="#212529" font-weight="bold" stroke="#ffffff" stroke-width="0.6" paint-order="stroke" stroke-linejoin="round">GND реле</text>
+<circle cx="90.86" cy="97.46" r="1.15" fill="#212529" stroke="#212529" stroke-width="0.25"/>
+<circle cx="90.86" cy="97.46" r="2.0" fill="none" stroke="#212529" stroke-width="0.4" stroke-dasharray="0.8 0.5"/>
+<text x="93.26" y="98.26" font-size="1.9" text-anchor="start" fill="#212529" font-weight="bold" stroke="#ffffff" stroke-width="0.6" paint-order="stroke" stroke-linejoin="round">GND реле</text>
 <circle cx="60.38" cy="138.1" r="1.15" fill="#d6336c" stroke="#212529" stroke-width="0.25"/>
 <circle cx="60.38" cy="138.1" r="2.0" fill="none" stroke="#d6336c" stroke-width="0.4" stroke-dasharray="0.8 0.5"/>
 <text x="57.98" y="135.5" font-size="1.9" text-anchor="end" fill="#d6336c" font-weight="bold" stroke="#ffffff" stroke-width="0.6" paint-order="stroke" stroke-linejoin="round">COM реле</text>
@@ -2269,8 +2269,8 @@
 <circle cx="197.62" cy="41.58" r="2.0" fill="none" stroke="#7048e8" stroke-width="0.4" stroke-dasharray="0.8 0.5"/>
 <circle cx="151.9" cy="41.58" r="1.25" fill="#c92a2a" stroke="#212529" stroke-width="0.35"/>
 <circle cx="151.9" cy="41.58" r="2.0" fill="none" stroke="#c92a2a" stroke-width="0.4" stroke-dasharray="0.8 0.5"/>
-<circle cx="167.14" cy="82.22" r="1.25" fill="#212529" stroke="#212529" stroke-width="0.35"/>
-<circle cx="167.14" cy="82.22" r="2.0" fill="none" stroke="#212529" stroke-width="0.4" stroke-dasharray="0.8 0.5"/>
+<circle cx="167.14" cy="97.46" r="1.25" fill="#212529" stroke="#212529" stroke-width="0.35"/>
+<circle cx="167.14" cy="97.46" r="2.0" fill="none" stroke="#212529" stroke-width="0.4" stroke-dasharray="0.8 0.5"/>
 <circle cx="197.62" cy="138.1" r="1.25" fill="#d6336c" stroke="#212529" stroke-width="0.35"/>
 <circle cx="197.62" cy="138.1" r="2.0" fill="none" stroke="#d6336c" stroke-width="0.4" stroke-dasharray="0.8 0.5"/>
 <circle cx="187.46" cy="138.1" r="1.25" fill="#e0a800" stroke="#212529" stroke-width="0.35"/>

@@ -3,8 +3,10 @@
 Volumes and distances are measured on the real solids, never on bounding boxes.
 Run: cad run --with-requirements enclosure/requirements.txt -m pytest enclosure -v
 """
+import importlib.util
 import math
 import re
+import sys
 from itertools import combinations
 from pathlib import Path
 
@@ -191,6 +193,15 @@ def test_lid_lip_keeps_the_lid_in_place(base: bd.Part, lid: bd.Part) -> None:
         assert side.z0 == pytest.approx(enc.BASE_Z - depth)
         assert side.x1 - side.x0 >= enc.LID_WEB_MIN_MM - 1e-6 and side.y1 - side.y0 >= enc.LID_WEB_MIN_MM - 1e-6
     assert {name.split("_")[0] for name in enc.lid_lip()} == {"bottom", "top", "left", "right"}
+    # On the left it runs round the BOOT hole and the LED window in one piece, clear of both by three perimeters.
+    left = [box.solid() for name, box in enc.lid_lip().items() if name.startswith("left")]
+    joined = left[0]
+    for piece in left[1:]:
+        joined = joined + piece
+    assert len(joined.solids()) == 1
+    for opening in (enc.boot_hole(), enc.led_window()):
+        hole = enc.Box(opening.x0, opening.x1, opening.y0, opening.y1, enc.BASE_Z - enc.LID_LIP_DEPTH, enc.BASE_Z)
+        assert joined.distance_to(hole.solid()) >= enc.LID_WEB_MIN_MM - 1e-6
 
 
 # Parts, wires and plastic
@@ -399,6 +410,10 @@ def test_usb_plug_seats_on_the_socket_not_on_plastic(shell: float, shift: float,
     assert base.distance_to(overmold.solid()) >= 0.3
 
 
+def test_usb_opening_lets_larger_overmolds_through() -> None:
+    assert enc.USB_OPENING_CLEARANCE >= 1.0
+
+
 def test_usb_opening_centred_on_socket(base: bd.Part) -> None:
     # Measured in the outer skin of the left wall, where only the opening goes through.
     skin = enc.Box(0.1, enc.GROOVE_SKIN - 0.1, enc.USB_SOCKET.y0 - 10, enc.USB_SOCKET.y1 + 10, enc.BACK, enc.BASE_Z - 0.5)
@@ -486,12 +501,18 @@ def test_usb_backstop_and_hold_down_present_and_clear(lid: bd.Part, envelopes: d
     over = enc.Box(socket.x0 + 1.0, socket.x1, socket.y0, socket.y1, socket.z1, socket.z1 + 3.0)
     assert bounds_of(lid, behind).min.X - socket.x1 == pytest.approx(enc.USB_BACKSTOP_GAP, abs=0.01)
     assert bounds_of(lid, over).min.Z - socket.z1 == pytest.approx(enc.USB_HOLD_DOWN_GAP, abs=0.01)
-    # 0.2 mm once the XIAO is measured on its headers, 0.5 mm for a build that is not.
-    assert enc.HOLDER_GAP_MEASURED == pytest.approx(0.2) and enc.HOLDER_GAP_UNMEASURED == pytest.approx(0.5)
-    expected = enc.HOLDER_GAP_MEASURED if enc.XIAO_MEASURED else enc.HOLDER_GAP_UNMEASURED
-    assert enc.USB_BACKSTOP_GAP == expected and enc.USB_HOLD_DOWN_GAP == expected
+    # The backstop allows the play of the lid and of the board screws, plus the uncertainty of the socket's place:
+    # none once the XIAO is measured, 0.3 mm for a build that is not. The pad above needs no play: the lid sits
+    # on the rim and the board on its standoffs.
+    screw = enc.SCREWS["board"]
+    play = enc.LID_CLEARANCE + (screw.clearance_hole - screw.diameter) / 2
+    assert enc.HOLDER_FIT_PLAY == pytest.approx(play)
+    tolerance = 0.0 if enc.XIAO_MEASURED else 0.3
+    assert enc.SOCKET_PLACE_TOLERANCE == pytest.approx(tolerance)
+    assert enc.USB_BACKSTOP_GAP == pytest.approx(play + tolerance)
+    assert enc.USB_HOLD_DOWN_GAP == pytest.approx(0.2 + tolerance)
     for box in holders.values():
-        assert solid_in(lid, box) == pytest.approx(box.volume, rel=1e-3)
+        assert solid_in(lid, box) >= 0.9 * box.volume
     # Clear of the antenna zone, the LED light and the BOOT pin; the lid web to the openings is 3 perimeters.
     led, button = enc.LED_BOX, enc.BOOT_BOX
     keep_clear = {
@@ -516,6 +537,60 @@ def test_usb_backstop_and_hold_down_present_and_clear(lid: bd.Part, envelopes: d
     assert touching == set()
 
 
+@pytest.mark.parametrize("dx", [-1, 0, 1])
+@pytest.mark.parametrize("dy", [-1, 0, 1])
+def test_lid_shifted_by_its_play_closes_without_touching_the_socket(dx: int, dy: int, lid: bd.Part) -> None:
+    # The lid shifted by the full play of the lid and the board screws, lowered from above onto the rim.
+    play = enc.HOLDER_FIT_PLAY
+    socket = enc.USB_SOCKET.solid()
+    for lift in (6.0, 3.0, 1.0, 0.0):
+        moved = bd.Pos(dx * play, dy * play, lift) * lid
+        assert overlap(moved, socket) < EMPTY, (dx, dy, lift)
+
+
+def test_holders_have_a_lead_in(lid: bd.Part) -> None:
+    # The lower edges of both blocks are chamfered, so a lid that comes down off centre slides into place.
+    lead = enc.HOLDER_LEAD_IN
+    assert lead >= 0.5
+    for name, box in enc.usb_socket_holders().items():
+        corner = enc.Box(box.x0, box.x0 + lead / 2, box.y0, box.y1, box.z0, box.z0 + lead / 2)
+        assert solid_in(lid, corner) < 0.2 * corner.volume, name
+
+
+VARIANT_SOURCE = Path(enc.__file__).read_text(encoding="utf-8")
+
+
+def variant(xiao_pcb: float):
+    """The model with another XIAO board thickness, loaded as a separate module."""
+    source = VARIANT_SOURCE.replace("\nXIAO_PCB = 1.6", f"\nXIAO_PCB = {xiao_pcb}", 1)
+    assert f"XIAO_PCB = {xiao_pcb}" in source
+    name = f"enclosure_pcb_{str(xiao_pcb).replace('.', '_')}"
+    spec = importlib.util.spec_from_loader(name, loader=None, origin=enc.__file__)
+    module = importlib.util.module_from_spec(spec)
+    module.__file__ = enc.__file__
+    sys.modules[name] = module
+    exec(compile(source, enc.__file__, "exec"), module.__dict__)
+    return module
+
+
+@pytest.mark.parametrize("xiao_pcb", [1.2, 1.6])
+def test_usb_fits_for_either_xiao_board_thickness(xiao_pcb: float) -> None:
+    m = variant(xiao_pcb)
+    assert m.XIAO_PCB == xiao_pcb
+    base_part, lid_part = m.build_base(), m.build_lid()
+    socket = m.USB_SOCKET
+    for shell in m.USB_PLUG_SHELL_RANGE:
+        for shift in (0.0, m.USB_BACKSTOP_GAP):
+            overmold, metal = m.usb_plug_boxes(shell_length=shell, socket_shift=shift)
+            assert base_part.distance_to(overmold.solid()) >= 0.3, (shell, shift)
+            assert overlap(lid_part, overmold.solid()) < EMPTY
+    # The backstop face below its lead-in covers 0.8 mm of the socket's back, the pad sits above it, neither touches it.
+    backstop, hold_down = m.usb_socket_holders()["backstop"], m.usb_socket_holders()["hold_down"]
+    assert min(backstop.z1, socket.z1) - max(backstop.z0 + m.HOLDER_LEAD_IN, socket.z0) >= 0.8
+    assert hold_down.z0 - socket.z1 == pytest.approx(m.USB_HOLD_DOWN_GAP)
+    assert overlap(lid_part, socket.solid()) < EMPTY
+
+
 def test_hookup_wires_keep_away_from_lid_holders(envelopes: dict[str, bd.Shape]) -> None:
     holders = [box.solid() for box in enc.usb_socket_holders().values()]
     too_close = {
@@ -525,6 +600,23 @@ def test_hookup_wires_keep_away_from_lid_holders(envelopes: dict[str, bd.Shape])
         and min(envelopes[f"wire_{wire.name}"].distance_to(h) for h in holders) < enc.HOLDER_WIRE_CLEARANCE_MM
     }
     assert too_close == {}
+
+
+def test_relay_leads_clear_the_xiao_and_the_terminals(envelopes: dict[str, bd.Shape]) -> None:
+    # IN crosses the XIAO 1.5 mm above its tallest part, room for header pins up to 1.8 mm above the board.
+    xiao = enc.XIAO_BOX
+    over_xiao = envelopes["wire_relay_in"] & enc.Box(xiao.x0, xiao.x1, xiao.y0, xiao.y1, 0.0, enc.BASE_Z).solid()
+    assert over_xiao is not None and over_xiao.volume > EMPTY
+    assert over_xiao.bounding_box().min.Z >= enc.XIAO_PARTS_TOP + 1.5 - 1e-6
+    assert enc.XIAO_PARTS_TOP + 1.5 >= enc.XIAO_TOP + 1.8
+    # NO keeps 1.5 mm off the OPEN terminal; COM and NO arrive at the module at one height.
+    assert envelopes["wire_relay_no"].distance_to(envelopes["kf301_reed_open"]) >= 1.5
+    wires = {wire.name: wire for wire in enc.WIRES}
+    assert wires["relay_com"].points[-1][2] == pytest.approx(wires["relay_no"].points[-1][2])
+    # GND comes off the board at S12, about 10 mm from the chip antenna.
+    gnd = wires["relay_gnd"].points[0]
+    assert (gnd[0], gnd[1]) == pytest.approx(enc.hole_xy("S12"))
+    assert envelopes["wire_relay_gnd"].distance_to(enc.XIAO_ANTENNA.solid()) >= 9.0
 
 
 @pytest.mark.parametrize("shell", enc.USB_PLUG_SHELL_RANGE, ids=["short_shell", "long_shell"])
@@ -544,6 +636,11 @@ def test_usb_cable_tied_behind_the_plug_never_round_it(shell: float, shift: floa
     assert at_cable is not None and at_cable.distance_to(plug) >= enc.USB_CABLE_FREE_MM - 0.01
     assert saddle.tie_loop.solid().distance_to(plug) >= enc.USB_CABLE_FREE_MM - 0.01
     assert overlap(saddle.tie_loop.solid(), plug) < EMPTY
+    # A plug with its boot up to USB_PLUG_MAX_LENGTH long also fits before the saddle.
+    assert enc.USB_PLUG_MAX_LENGTH >= 32.0
+    long_plug, _ = enc.usb_plug_boxes(shell_length=shell, socket_shift=shift, length=enc.USB_PLUG_MAX_LENGTH)
+    assert at_cable.distance_to(long_plug.solid()) >= enc.USB_CABLE_FREE_MM - 0.01
+    assert saddle.tie_loop.solid().distance_to(long_plug.solid()) >= enc.USB_CABLE_FREE_MM - 0.01
 
 
 def test_usb_cable_saddle_carries_the_cable(base: bd.Part) -> None:
@@ -609,6 +706,20 @@ def test_boot_hole_above_button(base: bd.Part, lid: bd.Part, envelopes: dict[str
     assert overlap(base, pin) < EMPTY
     hits = {name for name, envelope in envelopes.items() if name != "xiao" and overlap(envelope, pin) >= EMPTY}
     assert hits == set()
+
+
+def test_boot_cap_plugs_the_boot_hole(lid: bd.Part) -> None:
+    cap = enc.boot_cap_in_place()
+    hole = enc.boot_hole()
+    # The stem goes into the hole with a little clearance and does not reach the button; the flange covers it.
+    assert overlap(cap, lid) < EMPTY
+    stem = cap & enc.Box(hole.x0 - 1, hole.x1 + 1, hole.y0 - 1, hole.y1 + 1, enc.BASE_Z - 5.0, enc.OUTER_Z).solid()
+    box = stem.bounding_box()
+    assert 0.05 <= box.min.X - hole.x0 <= 0.2 and 0.05 <= hole.x1 - box.max.X <= 0.2
+    assert box.min.Z > enc.BOOT_BOX.z1 + 5.0
+    flange = (cap & enc.Box(hole.x0 - 5, hole.x1 + 5, hole.y0 - 5, hole.y1 + 5, enc.OUTER_Z, enc.OUTER_Z + 5).solid()).bounding_box()
+    assert flange.min.Z == pytest.approx(enc.OUTER_Z)
+    assert flange.size.X >= (hole.x1 - hole.x0) + 2.0 and flange.size.Y >= (hole.y1 - hole.y0) + 2.0
 
 
 def test_sticker_pad_is_flat_and_large_enough(lid: bd.Part) -> None:
@@ -815,8 +926,11 @@ def test_vents_open_low_and_high_and_keep_water_out(base: bd.Part, base_vented: 
         box = slot.bounding_box()
         assert box.max.Z <= enc.BASE_Z - enc.LID_LIP_DEPTH - 0.5
         if vent.kind == "low":
-            # Through the bottom wall, facing down: water from above cannot reach it.
+            # Through the bottom wall, facing down: water from above cannot reach it; 3 mm of wall to each drain.
             assert box.min.Y < 0.0 and box.max.Y <= enc.WALL + 0.5
+            for drain in enc.drain_openings().values():
+                hole = rod_along_y(drain.x, drain.z, -1.0, enc.WALL + 0.2, drain.diameter)
+                assert slot.distance_to(hole) >= 3.0, name
         else:
             # High in the right wall, rising inwards: no level or falling line passes through the wall.
             assert box.min.Y > enc.OUTER_Y / 2 and box.min.X < enc.OUTER_X and box.max.X > enc.INNER_X1

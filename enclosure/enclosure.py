@@ -76,7 +76,7 @@ RESISTOR_HEIGHT = 2.5
 
 # XIAO ESP32-C6 on two 7-pin headers in columns M and U, rows 1-7 (docs/wiring.md, 4.3).
 XIAO_W, XIAO_L = 17.8, 21.0  # Seeed wiki
-XIAO_PCB = 1.6  # stackup of the Seeed KiCad board; the board may be nearer 1.2 (estimate until measured)
+XIAO_PCB = 1.6  # estimate: 1.6 in the stackup of the Seeed KiCad board, 1.2 is also reported; the tests cover both
 XIAO_PARTS_HEIGHT = 1.4  # tallest part except the USB-C socket, and the header pin tips (estimate)
 # Where the XIAO sits on its headers, in board coordinates (measure on the soldered board: hand-soldered headers
 # move it by tenths of a millimetre). Unmeasured defaults: centred on its header rows M and U, rows 1-7.
@@ -106,13 +106,12 @@ USB_PLUG = (12.5, 7.0, 22.0)
 USB_PLUG_SHELL = (8.4, 2.6)
 USB_MATING_DEPTH = 6.5
 USB_PLUG_SHELL_RANGE = (6.5, 7.3)
-USB_OPENING_CLEARANCE = 0.5  # around the overmold, each side; the plug seats on the socket, not on plastic
+USB_OPENING_CLEARANCE = 1.0  # around the overmold, each side, so larger overmolds pass; the plug seats on the socket
 # The lid holds the socket: a backstop behind its shell takes the push of the plug, a pad above keeps it from
-# tilting. The socket moves at most the gap before it touches: 0.2 mm once the XIAO is measured, else 0.5 mm.
-HOLDER_GAP_MEASURED = 0.2
-HOLDER_GAP_UNMEASURED = 0.5
-USB_BACKSTOP_GAP = HOLDER_GAP_MEASURED if XIAO_MEASURED else HOLDER_GAP_UNMEASURED
-USB_HOLD_DOWN_GAP = USB_BACKSTOP_GAP
+# tilting. Their gaps are set below, once the play of the lid and of the board screws is known. Both blocks have
+# a chamfered lead-in on their lower edges, so a lid that comes down off centre slides into place.
+SOCKET_PLACE_TOLERANCE = 0.0 if XIAO_MEASURED else 0.3  # how far the socket may be from where the model puts it
+HOLDER_LEAD_IN = 0.5
 USB_BACKSTOP_THICKNESS = 2.0
 USB_HOLDER_HALF_WIDTH = 3.3  # across the socket, inside its 9 mm width, 3 perimeters clear of the LED window
 HOLDER_WIRE_CLEARANCE_MM = 3.0
@@ -126,7 +125,8 @@ GROOVE_DEPTH = 1.5  # board edge past the inner face of the wall
 RETENTION_MAX_DISTANCE_MM = 5.0
 # USB cable outside the opening: a tie holds the flexible cable on a saddle past the plug's boot, never the plug.
 USB_CABLE_D = 4.0  # estimate
-USB_CABLE_FREE_MM = 5.0  # free cable between the boot and the saddle
+USB_CABLE_FREE_MM = 5.0  # free cable between the boot of the longest plug and the saddle
+USB_PLUG_MAX_LENGTH = 32.0  # overmold and boot of the longest plug the saddle leaves room for
 USB_ARM_CLEARANCE = 1.5  # between the overmold and the arm that carries the saddle
 USB_ARM_THICKNESS = 4.0
 USB_SADDLE_LENGTH = 8.0
@@ -146,7 +146,7 @@ RELAY_PIN_ORDER = ("vcc", "gnd", "in")  # from the lower edge up, as the module 
 RELAY_HEADER_LEADS = (3.0, 8.0, 8.5)  # pins with soldered leads and heat shrink past the module end: out, across, up
 RELAY_TERMINAL_OFFSET_Y = 0.0  # COM from the module centre, across the module; NO one pitch above it
 RELAY_TERMINAL_PITCH = 5.0
-RELAY_TERMINAL_SIZE = (8.0, 14.0, 10.0)  # screw terminal block: along, across, height (estimate)
+RELAY_TERMINAL_SIZE = (8.0, 15.5, 10.0)  # 3-pole 5.0 mm block: along, across, height (estimate)
 RELAY_BODY_INSET = (6.5, 8.0)  # tall parts from the header end and from the terminal end, clear of the screws
 SCREWDRIVER_EXTRA_MM = 0.5  # room round a screw head for the screwdriver
 
@@ -176,7 +176,7 @@ ANCHOR_ROOF = 1.6
 TUNNEL_WIDTH, TUNNEL_HEIGHT = 4.0, 2.0
 JACKET_PAST_TIE = 3.0  # from the anchor block to the end of the jacket
 # Insulated bootlace ferrules for 0.25 mm2 on the cores (estimate): metal barrel into the terminal, rigid collar.
-FERRULE_BARREL = 6.0
+FERRULE_BARREL = 5.0  # check how deep the bought KF301 takes a ferrule before crimping
 FERRULE_COLLAR = 4.5
 FERRULE_COLLAR_D = 2.4
 CORE_RUN = 16.0  # from the terminal to the end of the jacket: the collar, then room for the cores to bend
@@ -439,6 +439,12 @@ RELAY_SCREWS = tuple(
 # so the 2 mm screw passes. The two at the far edge take screws and place the board; the groove holds the USB edge.
 BOARD_HOLE_INSET = 2.5
 BOARD_HOLE_D = 2.5
+BOARD_SCREW_D = 2.0
+# Lid holders: the backstop allows the play of the lid on its lip and of the board on its screws, plus the
+# uncertainty of the socket's place. The pad above needs no play: the lid sits on the rim, the board on its standoffs.
+HOLDER_FIT_PLAY = LID_CLEARANCE + (BOARD_HOLE_D - BOARD_SCREW_D) / 2
+USB_BACKSTOP_GAP = HOLDER_FIT_PLAY + SOCKET_PLACE_TOLERANCE
+USB_HOLD_DOWN_GAP = 0.2 + SOCKET_PLACE_TOLERANCE
 BOARD_SCREWS = {
     corner: board_xy(bx, BOARD_H - BOARD_HOLE_INSET)
     for corner, bx in (("far_lower", BOARD_HOLE_INSET), ("far_upper", BOARD_W - BOARD_HOLE_INSET))
@@ -451,9 +457,10 @@ LID_SCREWS = tuple(
 # Screw sizes are estimates: pick screws the stated length or shorter. The lid pilot is stepped: a lead-in for
 # the unthreaded top and a chamfer, so the top layers of the boss do not split.
 SCREWS = {
-    "board": Screw("board", 2.0, 6.0, BOARD_THICKNESS, 1.6, 5.0, 3.8, BOARD_HOLE_D, STANDOFF_TOP,
+    "board": Screw("board", BOARD_SCREW_D, 6.0, BOARD_THICKNESS, 1.6, 5.0, 3.8, BOARD_HOLE_D, STANDOFF_TOP,
                    tuple(BOARD_SCREWS.values())),
-    "relay": Screw("relay", 2.9, 6.5, RELAY_PCB, 2.3, 5.5, 5.6, RELAY_HOLE_D, STANDOFF_TOP, RELAY_SCREWS),
+    # ST2.2 x 6.5 (DIN 7981): its 4.2 mm head clears the 15.5 mm terminal block between the screws.
+    "relay": Screw("relay", 2.2, 6.5, RELAY_PCB, 1.8, 5.5, 4.2, RELAY_HOLE_D, STANDOFF_TOP, RELAY_SCREWS),
     "lid": Screw("lid", 3.0, 12.0, LID_PLATE, 2.3, 12.0, 5.5, 3.4, BASE_Z, LID_SCREWS, entry=3.2, entry_depth=1.5),
 }
 LID_PILOT_CHAMFER = 0.5
@@ -507,15 +514,19 @@ def _hookup(name: str, group: str, start_hole: str, route: tuple[Point, ...]) ->
 
 
 def _internal_wires() -> tuple[Wire, ...]:
-    k1, v1, s9, k20, m20 = (hole_xy(name) for name in ("K1", "V1", "S9", "K20", "M20"))
+    k1, v1, s12, k20, m20 = (hole_xy(name) for name in ("K1", "V1", "S12", "K20", "M20"))
     header_x = RELAY_HEADER_BOX.x0
-    # IN passes the socket holders 3 mm off and crosses the XIAO above its parts.
+    # IN passes the socket holders 3 mm off and crosses the XIAO 1.5 mm above its tallest part.
     in_run_x = USB_SOCKET.x1 + USB_BACKSTOP_GAP + USB_BACKSTOP_THICKNESS + HOLDER_WIRE_CLEARANCE_MM + HOOKUP_D / 2 + 0.3
     in_drop_x, gnd_drop_x = v1[0] + 1.5, v1[0] + 3.3  # left of the relay header, beside the VCC wire
-    gnd_run_x = s9[0] + 8.0  # GND leaves its hole away from the chip antenna
     over_board_y = BOARD_Y1 + 1.5
-    com_run_x, com_up_x = k20[0] - 8.0, RELAY_X1 + 4.5
-    z_in, z_vcc, z_gnd, z_com, z_no = XIAO_PARTS_TOP + 0.5 + HOOKUP_D / 2 + 0.15, 15.4, 14.0, 14.0, 15.5
+    # COM and NO: both step left, away from the terminals, then run up side by side 1.5 mm apart and arrive at the
+    # module at one height. NO, on the right, turns first and takes the outer lane round to the module.
+    lane = HOOKUP_D + 0.2
+    no_run_x = m20[0] - 2 * MIN_BEND_RATIO["hookup"] * HOOKUP_D - 0.2
+    com_run_x = no_run_x - lane
+    com_up_x = RELAY_X1 + 4.5
+    z_in, z_vcc, z_gnd, z_relay = XIAO_PARTS_TOP + 1.5 + HOOKUP_D / 2, 15.4, 14.0, 15.0
     return (
         _hookup("relay_in", "internal", "K1", (
             (k1[0], k1[1], z_in), (in_run_x, k1[1], z_in), (in_run_x, over_board_y + 0.5, z_in),
@@ -525,20 +536,21 @@ def _internal_wires() -> tuple[Wire, ...]:
         _hookup("relay_vcc", "internal", "V1", (
             (v1[0], v1[1], z_vcc), (v1[0], RELAY_PIN_Y["vcc"], z_vcc), (header_x, RELAY_PIN_Y["vcc"], z_vcc),
         )),
-        _hookup("relay_gnd", "internal", "S9", (
-            (s9[0], s9[1], z_gnd), (gnd_run_x, s9[1], z_gnd), (gnd_run_x, over_board_y, z_gnd),
+        _hookup("relay_gnd", "internal", "S12", (
+            # S12 is on the GND bus about 10 mm from the chip antenna: straight up, away from it.
+            (s12[0], s12[1], z_gnd), (s12[0], over_board_y, z_gnd),
             (gnd_drop_x, over_board_y, z_gnd), (gnd_drop_x, RELAY_PIN_Y["gnd"], z_gnd),
             (header_x, RELAY_PIN_Y["gnd"], z_gnd),
         )),
         _hookup("relay_com", "relay_line", "K20", (
-            # Left first, clear of the NO wire rising from M20.
-            (k20[0], k20[1], z_com), (com_run_x, k20[1], z_com), (com_run_x, over_board_y, z_com),
-            (com_up_x, over_board_y, z_com), (com_up_x, RELAY_TERMINAL_Y["com"], z_com),
-            (RELAY_X1, RELAY_TERMINAL_Y["com"], z_com),
+            (k20[0], k20[1], z_relay), (com_run_x, k20[1], z_relay), (com_run_x, over_board_y + lane, z_relay),
+            (com_up_x, over_board_y + lane, z_relay), (com_up_x, RELAY_TERMINAL_Y["com"], z_relay),
+            (RELAY_X1, RELAY_TERMINAL_Y["com"], z_relay),
         )),
         _hookup("relay_no", "relay_line", "M20", (
-            (m20[0], m20[1], z_no), (m20[0], over_board_y + 1.0, z_no), (com_up_x + 1.5, over_board_y + 1.0, z_no),
-            (com_up_x + 1.5, RELAY_TERMINAL_Y["no"], z_no), (RELAY_X1, RELAY_TERMINAL_Y["no"], z_no),
+            (m20[0], m20[1], z_relay), (no_run_x, m20[1], z_relay), (no_run_x, over_board_y, z_relay),
+            (com_up_x + lane, over_board_y, z_relay), (com_up_x + lane, RELAY_TERMINAL_Y["no"], z_relay),
+            (RELAY_X1, RELAY_TERMINAL_Y["no"], z_relay),
         )),
     )
 
@@ -694,11 +706,12 @@ def component_envelopes(external_antenna: bool | None = None) -> dict[str, bd.Sh
 # USB-C socket in the left wall
 
 
-def usb_plug_boxes(shell_length: float, socket_shift: float) -> tuple[Box, Box]:
-    """Overmold and the shell outside the socket, the plug fully inserted, the socket moved back by `socket_shift`."""
+def usb_plug_boxes(shell_length: float, socket_shift: float, length: float = USB_PLUG[2]) -> tuple[Box, Box]:
+    """Overmold (with its boot, `length` long) and the shell outside the socket, the plug fully inserted, the socket
+    moved back by `socket_shift`."""
     face = USB_SOCKET.x0 + socket_shift
     front = face - (shell_length - USB_MATING_DEPTH)
-    width, thickness, length = USB_PLUG
+    width, thickness, _ = USB_PLUG
     overmold = Box(
         front - length, front,
         USB_SOCKET_Y - width / 2, USB_SOCKET_Y + width / 2,
@@ -758,6 +771,12 @@ def usb_socket_holders() -> dict[str, Box]:
     }
 
 
+def _holder_solid(box: Box) -> bd.Part:
+    """A lid block with its lower edges chamfered as a lead-in."""
+    block = box.solid()
+    return bd.chamfer(block.edges().group_by(bd.Axis.Z)[0], HOLDER_LEAD_IN)
+
+
 @dataclass(frozen=True)
 class CableSaddle:
     arm: Box
@@ -768,7 +787,7 @@ class CableSaddle:
 
 def usb_cable_saddle() -> CableSaddle:
     """An arm out of the left wall below the plug, clear of it, carrying a cradle under the cable past the boot."""
-    farthest, _ = usb_plug_boxes(shell_length=USB_PLUG_SHELL_RANGE[1], socket_shift=0.0)
+    farthest, _ = usb_plug_boxes(shell_length=USB_PLUG_SHELL_RANGE[1], socket_shift=0.0, length=USB_PLUG_MAX_LENGTH)
     x1 = farthest.x0 - USB_CABLE_FREE_MM
     x0 = x1 - USB_SADDLE_LENGTH
     arm_y1 = farthest.y0 - USB_ARM_CLEARANCE
@@ -876,7 +895,8 @@ def vent_slots() -> dict[str, Vent]:
     vents: dict[str, Vent] = {}
     width, height = VENT_SLOT
     z0 = MOUNT_PAD_TOP + 1.5
-    for i, x in enumerate((BOARD_X0 + 13.0, BOARD_X0 + 23.0, BOARD_X0 + 44.0, BOARD_X0 + 54.0,
+    # Between the bosses, 3 mm of wall or more from each drain.
+    for i, x in enumerate((BOARD_X0 + 11.5, BOARD_X0 + 25.0, BOARD_X0 + 41.5, BOARD_X0 + 55.0,
                            BOARD_X0 + 64.0, BOARD_X0 + 74.0)):
         outline = ((x - width / 2, -CUT), (x + width / 2, -CUT), (x + width / 2, WALL + 0.2), (x - width / 2, WALL + 0.2))
         vents[f"low_{i}"] = Vent("low", outline, z0, z0 + height)
@@ -976,6 +996,8 @@ def _cable_saddle() -> bd.Part:
     saddle = usb_cable_saddle()
     arm = saddle.arm
     part = Box(arm.x0, arm.x1 + 0.5, arm.y0, arm.y1, arm.z0, arm.z1).solid() + saddle.cradle.solid()
+    # The same chamfer on the bed as the rest of the base, so the first layers do not spread.
+    part = bd.chamfer(part.edges().group_by(bd.Axis.Z)[0], BED_CHAMFER)
     for tie_hole in saddle.tie_holes:
         part -= tie_hole.solid()
     return part
@@ -1027,13 +1049,21 @@ def lid_lip() -> dict[str, Box]:
     gap, t, z0 = LID_CLEARANCE, LID_LIP_THICKNESS, BASE_Z - LID_LIP_DEPTH
     end = LID_BOSS_INSET + LID_BOSS_D / 2 + gap + 0.25
     x0, x1, y0, y1 = USB_WALL, INNER_X1, WALL, OUTER_Y - WALL
-    # The BOOT hole is close to the left wall: the left lip stops short of it.
-    boot = boot_hole()
+    # The BOOT hole is too close to the left wall for the lip to pass: there the lip runs inwards round the BOOT
+    # hole and the LED window, three perimeters clear of both, and stays in one piece.
+    boot, led, web = boot_hole(), led_window(), LID_WEB_MIN_MM
+    low_y1 = min(boot.y0, led.y0) - web
+    high_y0 = max(boot.y1, led.y1) + web
+    round_x0 = max(boot.x1, led.x1) + web
+    lx0, lx1 = x0 + gap, x0 + gap + t
     return {
         "bottom": Box(x0 + end, x1 - end, y0 + gap, y0 + gap + t, z0, BASE_Z),
         "top": Box(x0 + end, x1 - end, y1 - gap - t, y1 - gap, z0, BASE_Z),
-        "left_lower": Box(x0 + gap, x0 + gap + t, y0 + end, boot.y0 - LID_WEB_MIN_MM, z0, BASE_Z),
-        "left_upper": Box(x0 + gap, x0 + gap + t, boot.y1 + LID_WEB_MIN_MM, y1 - end, z0, BASE_Z),
+        "left_lower": Box(lx0, lx1, y0 + end, low_y1, z0, BASE_Z),
+        "left_round_lower": Box(lx0, round_x0 + t, low_y1 - t, low_y1, z0, BASE_Z),
+        "left_round": Box(round_x0, round_x0 + t, low_y1 - t, high_y0 + t, z0, BASE_Z),
+        "left_round_upper": Box(lx0, round_x0 + t, high_y0, high_y0 + t, z0, BASE_Z),
+        "left_upper": Box(lx0, lx1, high_y0, y1 - end, z0, BASE_Z),
         "right": Box(x1 - gap - t, x1 - gap, y0 + end, y1 - end, z0, BASE_Z),
     }
 
@@ -1044,13 +1074,29 @@ def build_lid() -> bd.Part:
     plate = bd.fillet(plate.edges().filter_by(bd.Axis.Z), CORNER_RADIUS)
     plate = bd.chamfer(plate.edges().group_by(bd.Axis.Z)[-1], BED_CHAMFER)
     lid_part = bd.Pos(0, 0, BASE_Z) * plate
-    for block in (*usb_socket_holders().values(), *lid_lip().values()):
+    for holder in usb_socket_holders().values():
+        lid_part += _holder_solid(holder)
+    for block in lid_lip().values():
         lid_part += block.solid()
     for x, y in LID_SCREWS:
         lid_part -= _rod_z(x, y, BASE_Z - CUT, OUTER_Z + CUT, SCREWS["lid"].clearance_hole)
     for opening in (led_window(), boot_hole()):
         lid_part -= Box(opening.x0, opening.x1, opening.y0, opening.y1, BASE_Z - CUT, OUTER_Z + CUT).solid()
     return lid_part
+
+
+BOOT_CAP_FIT = 0.1  # stem clearance in the BOOT hole, each side
+BOOT_CAP_FLANGE = (1.5, 0.8)  # flange past the hole each side, thickness
+BOOT_CAP_STEM = 1.6  # into the 2 mm lid
+
+
+def boot_cap_in_place() -> bd.Part:
+    """A small printed plug for the BOOT hole after commissioning: a stem into the hole and a flange over it."""
+    hole = boot_hole()
+    fit, (over, flange) = BOOT_CAP_FIT, BOOT_CAP_FLANGE
+    stem = Box(hole.x0 + fit, hole.x1 - fit, hole.y0 + fit, hole.y1 - fit, OUTER_Z - BOOT_CAP_STEM, OUTER_Z)
+    cap = Box(hole.x0 - over, hole.x1 + over, hole.y0 - over, hole.y1 + over, OUTER_Z, OUTER_Z + flange)
+    return stem.solid() + cap.solid()
 
 
 def lid_for_print() -> bd.Part:
@@ -1114,6 +1160,15 @@ def base_vented() -> bd.Part:
 
 
 @model
+def boot_cap() -> bd.Part:
+    """The BOOT cap as it prints: flange on the bed, stem up."""
+    part = bd.Pos(0, 0, OUTER_Z + BOOT_CAP_FLANGE[1]) * (bd.Rot(180, 0, 0) * boot_cap_in_place())
+    part = bd.Pos(-part.bounding_box().center().X, -part.bounding_box().center().Y, 0) * part
+    part.label, part.color = "boot_cap", _COLOURS["lid"]
+    return part
+
+
+@model
 def lid() -> bd.Part:
     """The lid as it prints."""
     part = lid_for_print()
@@ -1136,7 +1191,7 @@ def assembly() -> bd.Compound:
 if __name__ == "__main__":
     out = Path(__file__).resolve().parent / "out"
     out.mkdir(exist_ok=True)
-    for handle, stem in ((base(), "base"), (base_vented(), "base-vented"), (lid(), "lid")):
+    for handle, stem in ((base(), "base"), (base_vented(), "base-vented"), (lid(), "lid"), (boot_cap(), "boot-cap")):
         model.export(handle, out / f"{stem}.step")
         model.export(handle, out / f"{stem}.stl", tolerance=0.02, angle=5)
     whole = assembly()
