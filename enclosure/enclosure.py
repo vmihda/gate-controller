@@ -159,7 +159,10 @@ ENTRY_MARGIN_MM = 0.5
 UNMEASURED_ENTRY_D = 7.0
 CABLE_ENTRY_D = UNMEASURED_ENTRY_D if SIGNAL_CABLE_D_MEASURED is None else SIGNAL_CABLE_D_MEASURED + ENTRY_MARGIN_MM
 CORE_D = 1.4  # 0.22 mm2 core with insulation
-HOOKUP_D = 1.3  # silicone 28AWG inside the box
+HOOKUP_D = 1.3  # silicone 28AWG inside the box: IN, VCC and GND, soldered at both ends
+# COM and NO from the board to the screw terminal of the relay module: a 0.22 mm2 stranded core, as in the signal
+# cable, with the same ferrule. 28AWG (about 0.08 mm2) is too thin for a 0.25 mm2 ferrule and for a screw clamp.
+RELAY_LINE_D = CORE_D
 COAX_D = 1.13  # U.FL pigtail
 # Minimum bend radius as a multiple of the outer diameter: cables TIA-568 (4x),
 # flexible coax NASA workmanship (6x), single cores and hookup wire 3x (estimate).
@@ -175,8 +178,9 @@ ANCHOR_MAX_DISTANCE_MM = 10.0
 ANCHOR_ROOF = 1.6
 TUNNEL_WIDTH, TUNNEL_HEIGHT = 4.0, 2.0
 JACKET_PAST_TIE = 3.0  # from the anchor block to the end of the jacket
-# Insulated bootlace ferrules for 0.25 mm2 on the cores (estimate): metal barrel into the terminal, rigid collar.
-FERRULE_BARREL = 5.0  # check how deep the bought KF301 takes a ferrule before crimping
+# Insulated bootlace ferrules for 0.25 mm2 on the 0.22 mm2 cores and on COM and NO at the module (estimate): metal
+# barrel into the terminal, rigid collar.
+FERRULE_BARREL = 5.0  # the bought ferrule's barrel, the strip length of the core; no longer than the terminal is deep
 FERRULE_COLLAR = 4.5
 FERRULE_COLLAR_D = 2.4
 CORE_RUN = 16.0  # from the terminal to the end of the jacket: the collar, then room for the cores to bend
@@ -468,8 +472,9 @@ STANDOFF_D = {"board": 5.0, "relay": 6.5}
 MOUNT_PAD_TOP = BACK + MOUNT_PAD[1]
 
 
-def _cut(path_length: float) -> float:
-    return 5.0 * math.ceil(path_length * (1 + CUT_SLACK) / 5.0)
+def _cut(path_length: float, ferrule_mm: float = 0.0) -> float:
+    """The route with its slack, plus the part inside a ferrule at the end, rounded up to 5 mm."""
+    return 5.0 * math.ceil((path_length * (1 + CUT_SLACK) + ferrule_mm) / 5.0)
 
 
 # Wires. Each cable comes straight in through its entry, over its tie anchor; past the jacket its two cores
@@ -492,6 +497,16 @@ def _core(cable: str, pin: str) -> Wire:
     return Wire(f"core_{cable}_{pin}", group, "core", CORE_D, MIN_BEND_RATIO["core"] * CORE_D, points)
 
 
+# The collars of the COM and NO ferrules stand straight out of the module's terminal, at the height the wires come in.
+MODULE_FERRULE_END_X = RELAY_X1 + FERRULE_COLLAR
+RELAY_LINE_Z = 15.0
+
+
+def module_ferrule(pin: str) -> bd.Part:
+    """The rigid collar of a COM or NO ferrule, straight out of the module's terminal."""
+    return _rod_x(RELAY_TERMINAL_Y[pin], RELAY_LINE_Z, RELAY_X1 + 0.01, MODULE_FERRULE_END_X, FERRULE_COLLAR_D)
+
+
 def ferrule(cable: str, pin: str) -> bd.Part:
     """The rigid collar of the core's ferrule, straight out of the terminal at its screw."""
     _, pin_y = hole_xy(TERMINAL_PINS[cable][pin])
@@ -506,11 +521,16 @@ def _cable(name: str) -> Wire:
     return Wire(f"cable_{name}", group, "cable", SIGNAL_CABLE_D, MIN_BEND_RATIO["cable"] * SIGNAL_CABLE_D, points)
 
 
-def _hookup(name: str, group: str, start_hole: str, route: tuple[Point, ...]) -> Wire:
-    """A silicone 28AWG wire soldered in a board hole, rising from the board and following `route`."""
+def _hookup(
+    name: str, group: str, start_hole: str, route: tuple[Point, ...], diameter: float = HOOKUP_D, ferrule: bool = False
+) -> Wire:
+    """A wire soldered in a board hole, rising from the board and following `route`: silicone 28AWG unless
+    `diameter` says otherwise. With `ferrule`, the route ends at the collar, and the collar and the barrel are cut on
+    top of it."""
     x, y = hole_xy(start_hole)
-    wire = Wire(name, group, "hookup", HOOKUP_D, MIN_BEND_RATIO["hookup"] * HOOKUP_D, ((x, y, BOARD_TOP), *route))
-    return Wire(**{**wire.__dict__, "cut_length": _cut(wire_path(wire).length)})
+    wire = Wire(name, group, "hookup", diameter, MIN_BEND_RATIO["hookup"] * diameter, ((x, y, BOARD_TOP), *route))
+    in_ferrule = FERRULE_COLLAR + FERRULE_BARREL if ferrule else 0.0
+    return Wire(**{**wire.__dict__, "cut_length": _cut(wire_path(wire).length, in_ferrule)})
 
 
 def _internal_wires() -> tuple[Wire, ...]:
@@ -520,13 +540,15 @@ def _internal_wires() -> tuple[Wire, ...]:
     in_run_x = USB_SOCKET.x1 + USB_BACKSTOP_GAP + USB_BACKSTOP_THICKNESS + HOLDER_WIRE_CLEARANCE_MM + HOOKUP_D / 2 + 0.3
     in_drop_x, gnd_drop_x = v1[0] + 1.5, v1[0] + 3.3  # left of the relay header, beside the VCC wire
     over_board_y = BOARD_Y1 + 1.5
-    # COM and NO: both step left, away from the terminals, then run up side by side 1.5 mm apart and arrive at the
-    # module at one height. NO, on the right, turns first and takes the outer lane round to the module.
-    lane = HOOKUP_D + 0.2
-    no_run_x = m20[0] - 2 * MIN_BEND_RATIO["hookup"] * HOOKUP_D - 0.2
+    # COM and NO: both step left, away from the terminals, then run up side by side and arrive at the module at one
+    # height, straight into the collars of their ferrules. NO, on the right, turns first and takes the outer lane.
+    relay_bend = MIN_BEND_RATIO["hookup"] * RELAY_LINE_D
+    lane = RELAY_LINE_D + 0.2
+    no_run_x = m20[0] - 2 * relay_bend - 0.2
     com_run_x = no_run_x - lane
-    com_up_x = RELAY_X1 + 4.5
-    z_in, z_vcc, z_gnd, z_relay = XIAO_PARTS_TOP + 1.5 + HOOKUP_D / 2, 15.4, 14.0, 15.0
+    com_up_x = MODULE_FERRULE_END_X + relay_bend + 0.2
+    relay_end_x = MODULE_FERRULE_END_X + 0.05  # the insulation goes into the collar
+    z_in, z_vcc, z_gnd, z_relay = XIAO_PARTS_TOP + 1.5 + HOOKUP_D / 2, 15.4, 14.0, RELAY_LINE_Z
     return (
         _hookup("relay_in", "internal", "K1", (
             (k1[0], k1[1], z_in), (in_run_x, k1[1], z_in), (in_run_x, over_board_y + 0.5, z_in),
@@ -545,13 +567,13 @@ def _internal_wires() -> tuple[Wire, ...]:
         _hookup("relay_com", "relay_line", "K20", (
             (k20[0], k20[1], z_relay), (com_run_x, k20[1], z_relay), (com_run_x, over_board_y + lane, z_relay),
             (com_up_x, over_board_y + lane, z_relay), (com_up_x, RELAY_TERMINAL_Y["com"], z_relay),
-            (RELAY_X1, RELAY_TERMINAL_Y["com"], z_relay),
-        )),
+            (relay_end_x, RELAY_TERMINAL_Y["com"], z_relay),
+        ), RELAY_LINE_D, ferrule=True),
         _hookup("relay_no", "relay_line", "M20", (
             (m20[0], m20[1], z_relay), (no_run_x, m20[1], z_relay), (no_run_x, over_board_y, z_relay),
             (com_up_x + lane, over_board_y, z_relay), (com_up_x + lane, RELAY_TERMINAL_Y["no"], z_relay),
-            (RELAY_X1, RELAY_TERMINAL_Y["no"], z_relay),
-        )),
+            (relay_end_x, RELAY_TERMINAL_Y["no"], z_relay),
+        ), RELAY_LINE_D, ferrule=True),
     )
 
 
@@ -695,6 +717,8 @@ def component_envelopes(external_antenna: bool | None = None) -> dict[str, bd.Sh
         envelopes[f"relay_screw_{i}"] = _rod_z(x, y, RELAY_PCB_TOP, RELAY_PCB_TOP + 2.0, relay.head)
     for cable, pin in CORE_PINS:
         envelopes[f"ferrule_{cable}_{pin}"] = ferrule(cable, pin)
+    for pin in ("com", "no"):
+        envelopes[f"ferrule_module_{pin}"] = module_ferrule(pin)
     wires = WIRES + ((ANTENNA_CABLE,) if _use_external(external_antenna) else ())
     for wire in wires:
         envelopes[f"wire_{wire.name}"] = wire_envelope(wire)
@@ -873,7 +897,7 @@ def pigtail_coil_zone() -> Box:
 
 def screw_holes() -> dict[str, Opening]:
     """Two holes for the wall screws: under the board and right of the relay, each reachable with everything in."""
-    upper_x = (RELAY_X1 + 6.0 + INNER_X1) / 2 + 0.6
+    upper_x = (RELAY_X1 + 6.0 + INNER_X1) / 2 + 1.4  # clear of COM and NO, which turn into their ferrules left of it
     return {
         "lower": Opening(BOARD_X0 + 33.0, LOWER_SCREW_Y, 0.0, MOUNT_SCREW_HOLE_MM),
         "upper": Opening(upper_x, RELAY_CENTRE_Y - 2.0, 0.0, MOUNT_SCREW_HOLE_MM),

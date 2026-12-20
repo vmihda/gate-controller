@@ -386,6 +386,24 @@ def test_core_ends_in_a_ferrule_straight_out_of_its_terminal(wire: enc.Wire, env
     assert enc.CORE_RUN >= 15.0
 
 
+@pytest.mark.parametrize("pin", ["com", "no"])
+def test_relay_wire_ends_in_a_ferrule_straight_out_of_the_module_terminal(pin: str, envelopes: dict[str, bd.Shape]) -> None:
+    # COM and NO go under the screw of the module's terminal: a core as thick as the signal cable's, crimped into
+    # the same ferrule, not 28AWG.
+    wire = next(w for w in enc.WIRES if w.name == f"relay_{pin}")
+    assert wire.diameter == enc.RELAY_LINE_D == enc.CORE_D
+    ferrule = envelopes[f"ferrule_module_{pin}"].bounding_box()
+    assert ferrule.min.X == pytest.approx(enc.RELAY_X1, abs=0.05)
+    assert ferrule.size.X == pytest.approx(enc.FERRULE_COLLAR, abs=0.05)
+    assert (ferrule.min.Y + ferrule.max.Y) / 2 == pytest.approx(enc.RELAY_TERMINAL_Y[pin], abs=0.05)
+    # The wire enters the collar along its axis and bends only before it.
+    path = enc.wire_path(wire)
+    end, tangent = path @ 1, path % 1
+    assert abs(end.X - ferrule.max.X) <= 0.1
+    assert abs(tangent.X) > 0.999
+    assert wire.points[-2][0] - wire.bend_radius >= ferrule.max.X - 0.01
+
+
 def test_every_hookup_wire_has_a_cut_length() -> None:
     assert all(wire.cut_length is not None for wire in enc.WIRES if wire.kind == "hookup")
 
