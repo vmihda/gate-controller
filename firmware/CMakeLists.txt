@@ -23,7 +23,7 @@ endif()
 
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 
-# nice_core: the Nice controller model, used by the GATE_DEMO build.
+# lg_core: the Alutech LG-800 drive model, used by the GATE_DEMO build.
 set(EXTRA_COMPONENT_DIRS "${CMAKE_CURRENT_LIST_DIR}/../emulator/components")
 
 if(GATE_WITH_MATTER)

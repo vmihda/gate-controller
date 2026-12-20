@@ -8,3 +8,14 @@
 # One way to pick both: python3 -c "import secrets; print(secrets.randbelow(99999998) + 1, secrets.randbelow(4096))"
 CONFIG_GATE_SETUP_PASSCODE=0
 CONFIG_GATE_SETUP_DISCRIMINATOR=0
+#
+# Antenna, XIAO ESP32-C6 only: the built-in ceramic one unless the line below is uncommented. Uncomment it
+# only when an antenna is plugged into the U.FL connector, which is fitted when the site check measures
+# Wi-Fi worse than -70 dBm.
+# CONFIG_GATE_EXTERNAL_ANTENNA=y
+#
+# Device page: its password; the page stays off while it is empty. The device name
+# is the host name of the unit in the home network, 1 to 63 letters, digits and hyphens; leaving it out gives
+# "gate".
+CONFIG_GATE_WEB_PASSWORD=""
+CONFIG_GATE_DEVICE_NAME="gate"

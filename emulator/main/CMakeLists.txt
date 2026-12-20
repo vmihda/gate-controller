@@ -1,4 +1,4 @@
 idf_component_register(
-    SRCS "app_main.c" "emu_console.c" "emu_logic.c" "flash_out.c" "pp_input.c" "stepper.c"
+    SRCS "app_main.c" "emu_console.c" "emu_logic.c" "sbs_input.c" "reed_out.c"
     INCLUDE_DIRS "."
-    REQUIRES nice_core console esp_timer esp_driver_gpio esp_driver_gptimer freertos)
+    REQUIRES console esp_timer esp_driver_gpio freertos lg_core)

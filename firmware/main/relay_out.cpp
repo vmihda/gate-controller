@@ -78,14 +78,13 @@ esp_err_t drive_relay_pin_low()
 // A software restart (esp_restart, a panic, the task or interrupt watchdog) does not reset the RMT:
 // esp_system_reset_modules_on_exit() leaves it out on ESP32-S3 and ESP32-C6. A pulse that was
 // running goes on through the reboot, and once rmt_new_tx_channel() connects D1 to the RMT again,
-// the rest of it would close the contact a second time: Nice would take that as another step.
+// the rest of it would close the contact a second time: the LG-800 would take that as another command.
 // Two guards, both while D1 is a plain GPIO output driven low:
-// - the RMT peripheral is reset (Wokwi does not model this reset and resumes the old pulse);
+// - the RMT peripheral is reset;
 // - D1 is handed to the RMT only rmt_handover_delay_ms after that. A leftover pulse started before
 //   this boot and ends at most max_pulse_ms (819 ms) after its start, 500 ms in practice, so by then
 //   it can only have driven an RMT output that was not routed to D1. The delay counts from here, not
-//   from the boot, so it does not depend on the restart resetting the systimer behind esp_timer
-//   (ESP-IDF resets it, Wokwi does not).
+//   from the boot, so it does not depend on the restart resetting the systimer behind esp_timer.
 //   On ESP32-S3 the restart drops APB to the XTAL clock until the app restores the PLL, so the tail of
 //   a leftover pulse runs at half rate and the contact can stay closed longer than 819 ms, by about the
 //   ROM and bootloader time; that is still well under 1.5 s, and the handover counts from here, after

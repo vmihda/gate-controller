@@ -1,95 +1,141 @@
-/* Console commands on UART0: chop <hz> <duty>, travel <ms>, status.
- * chop and travel re-initialise the model, so they are accepted only while it is CLOSED. */
+/* Console commands on UART0: status, times, autoclose, variant, stop, power, fault. */
 #include <inttypes.h>
 #include <stdio.h>
+#include <string.h>
 
 #include "esp_check.h"
 #include "esp_console.h"
 
 #include "emu_board.h"
-#include "emu_logic.h"
 
-const char *emu_state_name(nice_sim_state_t state)
-{
-    switch (state) {
-    case NICE_SIM_CLOSED:
-        return "CLOSED";
-    case NICE_SIM_OPENING:
-        return "OPENING";
-    case NICE_SIM_CLOSING:
-        return "CLOSING";
-    case NICE_SIM_STOPPED:
-        return "STOPPED";
-    case NICE_SIM_REVERSING:
-        return "REVERSING";
-    }
-    return "?";
-}
+static const char *const k_fault_names[] = {
+    [LG_REED_OK] = "none",
+    [LG_REED_BOTH_CLOSED] = "both",
+    [LG_REED_CLOSED_STUCK] = "closed-stuck",
+    [LG_REED_CLOSED_CUT] = "closed-cut",
+    [LG_REED_OPEN_CUT] = "open-cut",
+};
 
-static int apply_config(const nice_sim_config_t *cfg)
+static const char *on_off(bool value)
 {
-    switch (emu_model_reconfigure(cfg)) {
-    case EMU_RECONFIG_OK:
-        break;
-    case EMU_RECONFIG_NOT_CLOSED:
-        printf("refused: the model must be CLOSED to change the configuration\n");
-        return 1;
-    case EMU_RECONFIG_CONTACT_HELD:
-        printf("refused: the PP contact is closed; release it first (a re-init would lose the closure)\n");
-        return 1;
-    }
-    if (cfg->chop_hz == 0) {
-        printf("ok: travel %" PRIu32 " ms, FLASH steady\n", cfg->travel_ms);
-    } else {
-        uint32_t period_ms = 0;
-        uint32_t on_ms = 0;
-        emu_chop_effective(cfg->chop_hz, cfg->chop_duty_pct, &period_ms, &on_ms);
-        printf("ok: travel %" PRIu32 " ms, chop %u Hz at %u %% = period %" PRIu32 " ms, on %" PRIu32 " ms\n",
-               cfg->travel_ms, (unsigned)cfg->chop_hz, (unsigned)cfg->chop_duty_pct, period_ms, on_ms);
-    }
-    return 0;
-}
-
-static int cmd_chop(int argc, char **argv)
-{
-    if (argc < 2 || argc > 3) {
-        printf("usage: chop <hz 0..%u> <duty 1..99>   (hz 0 = steady)\n", EMU_CHOP_MAX_HZ);
-        return 1;
-    }
-    emu_status_t status;
-    emu_model_status(&status);
-    nice_sim_config_t cfg = status.cfg;
-    if (!emu_parse_chop(argv[1], argc == 3 ? argv[2] : NULL, &cfg.chop_hz, &cfg.chop_duty_pct)) {
-        printf("invalid arguments; usage: chop <hz 0..%u> <duty 1..99>   (hz 0 = steady)\n", EMU_CHOP_MAX_HZ);
-        return 1;
-    }
-    return apply_config(&cfg);
-}
-
-static int cmd_travel(int argc, char **argv)
-{
-    emu_status_t status;
-    emu_model_status(&status);
-    nice_sim_config_t cfg = status.cfg;
-    if (argc != 2 || !emu_parse_travel(argv[1], &cfg.travel_ms)) {
-        printf("usage: travel <ms %u..%u>\n", EMU_TRAVEL_MIN_MS, EMU_TRAVEL_MAX_MS);
-        return 1;
-    }
-    return apply_config(&cfg);
+    return value ? "on" : "off";
 }
 
 static int cmd_status(int argc, char **argv)
 {
     (void)argc;
     (void)argv;
-    emu_status_t status;
-    emu_model_status(&status);
-    printf("state=%s position=%d/1000 travel_ms=%" PRIu32 " chop_hz=%u chop_duty=%u last_pp_closure_ms=%" PRIu32
-           " always_open=%s pp_closures=%" PRIu32 " pp_edges=%" PRIu32 " pp_glitches=%" PRIu32
+    emu_status_t s;
+    emu_model_status(&s);
+    printf("power=%s moving=%d position_permille=%" PRId32 " reed_closed=%d reed_open=%d stop=%s photocell_blocked=%d"
+           " fault=%s\n",
+           on_off(s.powered), s.moving, s.position_permille, s.reed_closed, s.reed_open, on_off(s.stop_active),
+           s.photocell_blocked, k_fault_names[s.reed_fault]);
+    printf("sbs_closures=%" PRIu32 " sbs_edges=%" PRIu32 " sbs_glitches=%" PRIu32 " last_sbs_closure_ms=%" PRIu32
+           " longest_sbs_closure_ms=%" PRIu32 " closure_over_1500ms=%d pulses_while_moving=%" PRIu32
            " dropped_prints=%" PRIu32 "\n",
-           emu_state_name(status.state), (int)status.position_permille, status.cfg.travel_ms,
-           (unsigned)status.cfg.chop_hz, (unsigned)status.cfg.chop_duty_pct, status.last_closure_ms,
-           status.always_open_seen ? "yes" : "no", status.closures, status.pp_edges, status.glitch_count, status.dropped_prints);
+           s.closures, s.sbs_edges, s.glitch_count, s.last_closure_ms, s.longest_closure_ms, s.closure_over_1500,
+           s.pulses_while_moving, s.dropped_prints);
+    return 0;
+}
+
+/* Parses into a copy and applies it only when the drive stands, so a bad argument or a moving drive changes nothing. */
+static int apply_parsed(bool parsed, const lg_sim_config_t *cfg)
+{
+    if (!parsed) {
+        printf("error: bad argument\n");
+        return 1;
+    }
+    if (!emu_model_apply_config(cfg)) {
+        printf("error: the drive is moving, wait until it stands\n");
+        return 1;
+    }
+    return 0;
+}
+
+static int cmd_times(int argc, char **argv)
+{
+    if (argc != 4) {
+        printf("usage: times <open s %u..%u> <close s %u..%u> <delay s 0..%u>\n", EMU_TRAVEL_MIN_S, EMU_TRAVEL_MAX_S,
+               EMU_TRAVEL_MIN_S, EMU_TRAVEL_MAX_S, EMU_DELAY_MAX_S);
+        return 1;
+    }
+    lg_sim_config_t cfg;
+    emu_model_get_config(&cfg);
+    return apply_parsed(emu_parse_times(argv[1], argv[2], argv[3], &cfg), &cfg);
+}
+
+static int cmd_autoclose(int argc, char **argv)
+{
+    if (argc != 2) {
+        printf("usage: autoclose <pause s 0..%u, 0 = off>\n", EMU_AUTOCLOSE_MAX_S);
+        return 1;
+    }
+    lg_sim_config_t cfg;
+    emu_model_get_config(&cfg);
+    return apply_parsed(emu_parse_autoclose(argv[1], &cfg), &cfg);
+}
+
+static int cmd_variant(int argc, char **argv)
+{
+    if (argc != 3) {
+        printf("usage: variant <name> <value>\n"
+               "  delay_pulse ignored|stops|next_step\n"
+               "  pause_pulse closes|restarts_pause|stops\n"
+               "  power_up opens|closes\n"
+               "  homing same|slow|shifted\n"
+               "  after_open_stop closes|opens\n"
+               "  photocell_start refused|then_reverse\n"
+               "  delay_before_reverse on|off\n");
+        return 1;
+    }
+    lg_sim_config_t cfg;
+    emu_model_get_config(&cfg);
+    return apply_parsed(emu_parse_variant(argv[1], argv[2], &cfg), &cfg);
+}
+
+static int parse_on_off(int argc, char **argv, const char *usage, bool *out)
+{
+    if (argc == 2 && strcmp(argv[1], "on") == 0) {
+        *out = true;
+        return 0;
+    }
+    if (argc == 2 && strcmp(argv[1], "off") == 0) {
+        *out = false;
+        return 0;
+    }
+    printf("usage: %s\n", usage);
+    return 1;
+}
+
+static int cmd_stop(int argc, char **argv)
+{
+    bool active = false;
+    if (parse_on_off(argc, argv, "stop on|off  (on = the STOP input S is triggered)", &active) != 0) {
+        return 1;
+    }
+    emu_model_set_stop(active);
+    return 0;
+}
+
+static int cmd_power(int argc, char **argv)
+{
+    bool on = false;
+    if (parse_on_off(argc, argv, "power on|off  (mains power of the drive)", &on) != 0) {
+        return 1;
+    }
+    emu_model_set_power(on);
+    return 0;
+}
+
+static int cmd_fault(int argc, char **argv)
+{
+    lg_reed_fault_t fault = LG_REED_OK;
+    if (argc != 2 || !emu_parse_reed_fault(argv[1], &fault)) {
+        printf("usage: fault none|both|closed-stuck|closed-cut|open-cut\n");
+        return 1;
+    }
+    emu_model_set_reed_fault(fault);
     return 0;
 }
 
@@ -102,10 +148,13 @@ void emu_console_start(void)
     ESP_ERROR_CHECK(esp_console_new_repl_uart(&uart_config, &repl_config, &repl));
 
     const esp_console_cmd_t commands[] = {
-        {.command = "chop", .help = "Chop FLASH: chop <hz> <duty%>, hz 0 = steady (only while CLOSED)",
-         .func = cmd_chop},
-        {.command = "travel", .help = "Set full travel time: travel <ms> (only while CLOSED)", .func = cmd_travel},
-        {.command = "status", .help = "Show model state, position, config, last closure", .func = cmd_status},
+        {.command = "status", .help = "Show the drive state and the SBS closure counters", .func = cmd_status},
+        {.command = "times", .help = "Set the open and close times and the pre-move delay, seconds", .func = cmd_times},
+        {.command = "autoclose", .help = "Set the auto-close pause, seconds, 0 = off", .func = cmd_autoclose},
+        {.command = "variant", .help = "Choose how the drive behaves where the manual is silent", .func = cmd_variant},
+        {.command = "stop", .help = "Trigger or release the STOP input S", .func = cmd_stop},
+        {.command = "power", .help = "Switch the mains power of the drive", .func = cmd_power},
+        {.command = "fault", .help = "Inject a reed switch line fault", .func = cmd_fault},
     };
     for (size_t i = 0; i < sizeof(commands) / sizeof(commands[0]); i++) {
         ESP_ERROR_CHECK(esp_console_cmd_register(&commands[i]));

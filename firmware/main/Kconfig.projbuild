@@ -5,16 +5,16 @@ menu "Gate controller"
         default GATE_MODE_PRODUCT
 
         config GATE_MODE_PRODUCT
-            bool "Product firmware: Matter, relay and FLASH input"
+            bool "Product firmware: Matter, relay and reed switch inputs"
 
         config GATE_SIM
-            bool "Without Matter: commands from the console (Wokwi and bench checks)"
+            bool "Without Matter: commands from the console (bench checks)"
             help
                 The project CMakeLists.txt links Matter only when SDKCONFIG_DEFAULTS does not include
                 sdkconfig.sim, so select this mode through that file, not in menuconfig.
 
         config GATE_DEMO
-            bool "Matter with the gate simulated inside the firmware on nice_core"
+            bool "Matter with the gate simulated inside the firmware on lg_core"
 
     endchoice
 
@@ -50,5 +50,27 @@ menu "Gate controller"
         default 0
         help
             Set in the same settings file as GATE_SETUP_PASSCODE.
+
+    config GATE_EXTERNAL_ANTENNA
+        bool "Use the external antenna on the U.FL connector"
+        depends on IDF_TARGET_ESP32C6
+        default n
+        help
+            The XIAO ESP32-C6 uses its ceramic antenna unless this is set; set, the RF switch power pin goes
+            low and the select pin high. Set it only in units/<unit>.defaults of a unit with an antenna on
+            the U.FL connector, which is fitted when the site check measures Wi-Fi worse than -70 dBm.
+
+    config GATE_WEB_PASSWORD
+        string "Password of the device page"
+        default ""
+        help
+            Set in the settings file of this unit, firmware/units/<unit>.defaults (template:
+            units/unit.defaults.example). Empty means the device page is off.
+
+    config GATE_DEVICE_NAME
+        string "Name of the device in the home network"
+        default "gate"
+        help
+            The DHCP host name of the Wi-Fi station, set after Matter starts.
 
 endmenu

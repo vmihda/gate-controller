@@ -1,48 +1,14 @@
-# Nice SPIN garage gate controller over Matter
+# Керування гаражними воротами Alutech LG-800 через Matter
 
-A Matter over Wi-Fi controller that adds a Nice SPIN garage gate (Nice SNA2 control board) to Apple Home. A relay on the board's Step-by-step input opens and closes the gate. The FLASH output, set to "gate open indicator" mode, gives the gate state. If the gate does not respond to a command, the device reports an error.
+Пристрій на Seeed XIAO ESP32-C6 керує приводом Alutech Levigato LG-800 через реле, підключене до входу SBS, і визначає положення воріт за двома герконами: «закрито» і «відкрито». Приймання йде лише на C6; XIAO ESP32-S3 запасна, прошивка під неї збирається. Привід на стенді замінює імітатор на ESP32-WROOM-32 (`emulator/`).
 
-- Bench device: Seeed Studio XIAO ESP32-S3.
-- Gate device: Seeed Studio XIAO ESP32-C6.
-- Bench emulator of the Nice board: ESP32-WROOM-32 with an A4988 driver and a 17HS4023 stepper motor.
+## Збирання та прошивання
 
-## Layout
+Збирається в каталозі `firmware`, у середовищі `source ~/esp/esp-idf/export.sh && source ~/esp/esp-matter/export.sh`.
 
-| Path | What it is |
-|---|---|
-| `firmware/` | Device firmware (ESP-IDF + esp-matter) |
-| `firmware/components/gate_core/` | Hardware-independent gate logic: FLASH decoder, command controller, status policy |
-| `firmware/test_host/` | Host unit tests of `gate_core` and of the Nice model |
-| `emulator/` | Firmware of the Nice SNA2 emulator for the bench |
-| `emulator/components/nice_core/` | Model of the Nice board, shared by the emulator, the host tests and Wokwi |
-| `shared/include/` | FLASH timing shared by the device and the model |
-| `virtual/wokwi/` | Virtual bench in Wokwi, see `virtual/wokwi/README.md` |
+Код для додавання в Home в кожної плати свій. Скопіюйте `firmware/units/unit.defaults.example` у `firmware/units/<плата>.defaults` і впишіть passcode та discriminator, як сказано в самому файлі. Ці файли в git не потрапляють. Під час запуску плата друкує код у консоль рядками `Matter setup code`, `Manual pairing code` і `QR code`.
 
-Pins: device in `firmware/main/board_config.h`, emulator in `emulator/main/emu_board.h`.
-
-## Tools
-
-ESP-IDF v6.0.2 and esp-matter v1.6.1 (branch `release/v1.6.1`). Every firmware build runs in the environment of:
-
-```bash
-source ~/esp/esp-idf/export.sh && source ~/esp/esp-matter/export.sh
-```
-
-## Host tests
-
-They build with the host C compiler and CMake, without ESP-IDF:
-
-```bash
-cmake -S firmware/test_host -B build-host && cmake --build build-host && ctest --test-dir build-host
-```
-
-## Build and flash
-
-Run in `firmware`.
-
-Each board has its own Home pairing code. Copy `firmware/units/unit.defaults.example` to `firmware/units/<unit>.defaults` and fill in the passcode and the discriminator as the file explains. Git ignores these copies. At startup the board prints the code to the console in the `Matter setup code`, `Manual pairing code` and `QR code` lines.
-
-XIAO ESP32-C6 at the gate:
+XIAO ESP32-C6 біля воріт:
 
 ```bash
 export SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.matter;units/gate-c6.defaults"
@@ -50,20 +16,72 @@ idf.py -B build-c6-matter -D SDKCONFIG=build-c6-matter/sdkconfig set-target esp3
 idf.py -B build-c6-matter -D SDKCONFIG=build-c6-matter/sdkconfig -p PORT build erase-flash flash monitor
 ```
 
-XIAO ESP32-S3 on the bench: the same commands with `units/bench-s3.defaults`, the `build-s3-matter` directory and `set-target esp32s3`.
+Запасна XIAO ESP32-S3: ті самі команди з `units/bench-s3.defaults`, каталогом `build-s3-matter` і `set-target esp32s3`.
 
-- Use a separate build directory for each set of settings. On first configuration a directory records whether the build includes Matter, and a build without Matter will not build there afterwards. That record does not tell the working build from the demo build, so always give the demo its own directory.
-- Run `set-target` only for a new directory, because it recreates the build settings.
-- Use `erase-flash` only the first time you flash a board. It wipes the whole flash, Home pairing included.
-- The gate shows up in Home as a Closure by default. Alternatives: add `sdkconfig.window-covering` or `sdkconfig.door-lock` after `sdkconfig.matter`.
-- `sdkconfig.debug` adds full logs and error names.
+- Кожен набір налаштувань має свій каталог збирання. Каталог під час першого налаштування запам'ятовує, чи є в збірці Matter, і збірку без Matter у ньому вже не зібрати. Робочу й демо-збірку ця перевірка не розрізняє, тому для демо завжди окремий каталог.
+- `set-target` потрібен лише для нового каталогу: він перестворює налаштування збирання.
+- `erase-flash` потрібен під час першого прошивання плати. Він стирає всю пам'ять, зокрема попереднє додавання в Home. Далі прошивайте без нього.
+- У Home пристрій за замовчуванням виходить як Closure. Який тип залишити, вирішує перевірка в `docs/home-check.md`.
 
-**Never put `sdkconfig.demo` on the board at the gate.** The demo build has no relay and cannot control a real gate. It simulates the Nice board inside the firmware, so you can see how Home shows the gate without the bench. `sdkconfig.sim` is for Wokwi only.
+**`sdkconfig.demo` на плату біля воріт не ставити.** У демо-збірці немає реле: привід там моделюється всередині плати, і справжніми воротами вона не керує. `sdkconfig.sim` збирає консольну збірку без Matter для перевірок на стенді.
 
-## Emulator
+- Перевірка кандидатів у Home і демо-збірки: `docs/home-check.md`
 
-Run in `emulator`:
+## Корпус
+
+Корпус друкується з PETG на Bambu Lab A1 mini: основа і кришка окремо. Модель, тести та розміри деталей лежать в `enclosure/`, будову корпусу й джерела розмірів описано в `enclosure/dimensions.md`. Зовнішній розмір 94,2 × 96 × 30,5 мм; з тримачем USB-кабелю ліворуч основа займає на столі 136,4 × 96 мм.
+
+Перед друком виміряти на спаяній платі положення XIAO, діаметр кабелів та інші розміри з позначкою «оцінка» (таблиця на початку `enclosure/dimensions.md`: там же, як міряти й що звірити), виправити константи в `enclosure/enclosure.py`, прогнати тести й записати виміри в `docs/bringup-log.md`. Гребінки, спаяні вручну, зсувають XIAO на десяті частки міліметра; гніздо USB-C, світлодіод і BOOT модель ставить від XIAO. Коли XIAO виміряно, поставити `XIAO_MEASURED = True`: упор за гніздом стане на відстані 0,5 мм від нього (люфт кришки та саморізів плати), притиск над гніздом на 0,2 мм. Без вимірювання вони стоять на 0,8 і 0,5 мм, на випадок помилки оцінки. Виміряний діаметр кабелю записати в `SIGNAL_CABLE_D_MEASURED`: вводи стануть на 0,5 мм більші за кабель. Без вимірювання вводи 7 мм; на кабель тонший за 6 мм тоді надіти розрізну втулку або шматок трубки, щоб він сидів у вводі щільно.
+
+Тести та файли для друку (потрібен інструмент `cad`; сервер запускається командою `cad server start`):
 
 ```bash
-idf.py set-target esp32 && idf.py -p PORT build flash monitor
+cad run --with-requirements enclosure/requirements.txt -m pytest enclosure -v
+cad run enclosure/enclosure.py
 ```
+
+Друга команда показує модель у переглядачі `cad` (посилання друкуються в рядках `view:`) і пише в `enclosure/out/` файли `base.stl`, `base-vented.stl`, `lid.stl`, `boot-cap.stl`, ті самі у STEP, а також `assembly.step` і `assembly.glb`; каталог `out/` у git не потрапляє.
+
+Друк:
+
+- PETG. PLA не годиться: він розм'якшується трохи вище +50 °C.
+- Основа кладеться задньою стінкою на стіл, кришка зовнішнім боком на стіл, ковпачок BOOT капелюшком на стіл (у файлах вони вже так повернуті). Підтримки не потрібні.
+- Сопло 0,4 мм, поки власник принтера не назве інше. Стінки та літери розраховано на два проходи цього сопла.
+- Маса не більше 68 г основа і 25 г кришка: стільки важать деталі, надруковані суцільними. Точну масу покаже слайсер.
+- Спочатку друкується основа без щілин (`base.stl`). Якщо перевірка нагрівання нижче покаже, що щілини потрібні, друкується `base-vented.stl`.
+
+Саморізи та шурупи (розміри для отворів за оцінкою; брати вказаної довжини або коротші, головку не більшу за вказану):
+
+| Що | Скільки | Розмір | Куди |
+|---|---|---|---|
+| Монтажна плата | 2 | саморіз 2 × 6 мм, головка 3,5-3,8 мм | дальні кутові отвори плати, розсвердлені до ∅2,5, у стійки основи |
+| Модуль реле | 4 | саморіз 2,2 × 6,5 мм (DIN 7981), головка не більша за 4,2 мм | отвори модуля в стійки основи; більша головка зачепила б клемник модуля |
+| Кришка | 4 | саморіз 3 × 12 мм, головка 5,5-6 мм | кутові бобишки основи |
+| Стіна | 2 | шуруп 4 × 35 мм з дюбелем 6 × 30 мм, головка до 8 мм | отвори ∅4,5 мм у задній стінці |
+
+Для верхнього шурупа в стіну потрібна викрутка з тонким стрижнем довжиною понад 25 мм: головка шурупа на дні колодязя ∅9 мм поруч із модулем реле.
+
+Складання:
+
+1. Кутові отвори монтажної плати, в які йдуть саморізи, розсвердлити до ∅2,5 мм, якщо вони менші. Це робиться до паяння.
+2. П'ять проводів до модуля реле нарізати за таблицею довжин у `enclosure/dimensions.md`: IN, VCC і GND із силіконового 28AWG, COM і NO із жили 0,22 мм², бо вони йдуть під гвинт клемника модуля. Плату спаяти й перевірити за `docs/wiring.md`, розділ 4.5: проводи вставляються на кроці 4, на кроці 8 їхні інші кінці підключаються до модуля. IN, VCC і GND припаюються до штирів колодки модуля під термозбіжну трубку; COM і NO заводяться в клемник модуля з наконечником НШВІ 0,25 мм², коли за описом лота або маркуванням підтверджено, що клемник приймає цей переріз (таблиця вимірів у `enclosure/dimensions.md`). Після цього плата й модуль з'єднані проводами та ставляться в корпус разом.
+3. Модуль реле покласти на його стійки, не прикручуючи. Монтажну плату опустити в основу на 2,5 мм правіше від її місця й зсунути ліворуч, поки отвори плати не стануть над стійками; край з боку USB-C при цьому входить у паз лівої стінки. До упору в паз не штовхати: місце платі задають саморізи. Прикрутити двома саморізами в дальніх кутах.
+4. Модуль реле прикрутити чотирма саморізами. Проводи укласти тими шляхами, що показано на моделі складання в переглядачі: IN над XIAO, GND із S12 прямо вгору, COM і NO поруч одне з одним уздовж правого краю модуля.
+5. Корпус прикрутити до стіни двома шурупами: за +50 °C скотч слабшає, тому шурупи — основне кріплення, а скотч на задній стінці лише доповнення. Отвори доступні зі знятою кришкою, з платою та модулем на місці.
+6. Кабелі герконів і реле підключаються вже на стіні, через відкриту кришку; клеми зверху вільні. Кожен кабель завести ззовні через праву стінку у ввід навпроти своєї клеми: підписи CLOSED («ЗАКРИТО»), RELAY («РЕЛЕ»), OPEN («ВІДКРИТО»). Зняти оболонку й зачистити жили на довжини з `enclosure/dimensions.md` (розділ «Кабелі та дроти»), обтиснути наконечники під переріз жили обтискачем під цей самий переріз, як там описано. Гільза наконечника не довша за глибину клеми KF301: обидві звіряють до друку (таблиця вимірів там само). Затягнути кабель стяжкою через упор за вводом так, щоб оболонка закінчувалася за 3 мм від упору, і завести наконечники в клему. Ззовні перед вводом кабель робить петлю вниз, щоб вода стікала з петлі.
+7. Вікно світлодіода закрити світловодом: шматок прозорого прутка філаменту ∅1,75 мм завдовжки близько 15 мм вставити у вікно до світлодіода й закріпити краплею клею врівень із кришкою. Без цього у вікно летить пил і потрапляють бризки.
+8. Закрити кришку чотирма саморізами. Бортик кришки входить усередину стінок, блок на кришці стає над гніздом USB-C і за ним; скоси на блоці спрямовують кришку, якщо вона опускається зі зсувом.
+9. Вставити USB-кабель ззовні й притягнути стяжкою сам кабель до сідла тримача, через два отвори в сідлі. Стяжку навколо штекера не надівати. Сідло стоїть так, що між ним і штекером із хвостовиком довжиною до 32 мм залишається вільний кабель. Щоб замінити кабель, стяжку зрізають і ставлять нову.
+10. Після налагодження, коли BOOT більше не потрібна, вставити в її отвір друкований ковпачок (`boot-cap.stl`), за потреби на краплю клею.
+
+Живлення та оновлення прошивки: USB-C кабель від адаптера вставляється ззовні прямо в гніздо XIAO через виріз у лівій стінці. Потрібен кабель із передаванням даних, не лише для заряджання. Тоді прошивку можна оновити по USB, не відкриваючи корпус: вийняти кабель з адаптера й вставити в ноутбук. Штекер сідає на саме гніздо й пластика не торкається: виріз на 1 мм ширший за оболонку штекера з кожного боку. Коли його вставляють, гніздо впирається в упор на кришці, тому паяні виводи гребінок зусилля не несуть; вагу кабелю, що звисає, тримає сідло, до якого кабель притягнуто стяжкою за штекером. Під час висмикування тримають 14 паяних виводів гребінок і саморізи плати.
+
+Тепловий режим: за +50 °C у гаражі повітря в корпусі за розрахунком нагрівається до +56…+61 °C, сама XIAO ще на 15-20 К (оцінка). Пороги перевірки лежать усередині цього розкиду, тому яка основа йде на ворота, без щілин чи зі щілинами, вирішує вимір на стенді під навантаженням. Розрахунок, порядок виміру й пороги: `enclosure/dimensions.md`, розділ «Тепло»; результат записується в `docs/bringup-log.md`, розділ «Корпус». Температуру кристала ESP32-C6 цей вимір не дає: прошивка вбудований датчик не читає. Межа самого ESP32-C6 задана для повітря безпосередньо біля чипа, і вимір підтверджує її, лише коли корпус чипа відкритий. На XIAO ESP32-C6 чип під металевим екраном, повітря під ним недоступне, тому межа чипа лишається неперевіреною, а чи ставити корпус на ворота з цим, вирішує власник. Знизу два зливні отвори.
+
+## Документи
+
+- Інструменти: `docs/toolchain.md`
+- З'єднання та розрахунки: `docs/wiring.md`
+- Перевірка біля воріт: `docs/site-check.md`
+- Журнал перевірок і замовлення: `docs/bringup-log.md`
+- Розміри деталей і будова корпусу: `enclosure/dimensions.md`

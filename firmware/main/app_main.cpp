@@ -8,18 +8,25 @@
 #include <freertos/task.h>
 #include <nvs_flash.h>
 #include <sdkconfig.h>
+#if !CONFIG_GATE_SIM
+#include <esp_netif.h>
+#endif
 
 #include "board_config.h"
 #include "boot_button.h"
-#include "flash_in.h"
+#include "event_store.h"
+#include "gate_settings.h"
 #include "gate_task.h"
+#include "reed_in.h"
 #include "relay_out.h"
+#include "settings_store.h"
 #include "status_led.h"
 
 #if CONFIG_GATE_SIM
 #include "sim_console.h"
 #else
 #include "matter_app.h"
+#include "web_ui.h"
 #endif
 #if CONFIG_GATE_DEMO
 #include "demo_gate.h"
@@ -45,16 +52,44 @@ esp_err_t init_nvs()
     return err;
 }
 
-void select_builtin_antenna()
+// Low on the power pin enables the RF switch; the select pin picks the antenna: low the ceramic one, high
+// the one on U.FL (CONFIG_GATE_EXTERNAL_ANTENNA).
+void select_antenna()
 {
 #if BOARD_HAS_RF_SWITCH
     for (const gpio_num_t pin : {board::rf_switch_power_pin, board::rf_switch_select_pin}) {
         gpio_reset_pin(pin);
         gpio_set_direction(pin, GPIO_MODE_OUTPUT);
-        gpio_set_level(pin, 0);
     }
+    gpio_set_level(board::rf_switch_power_pin, 0);
+#if CONFIG_GATE_EXTERNAL_ANTENNA
+    gpio_set_level(board::rf_switch_select_pin, 1);
+    ESP_LOGI(TAG, "antenna: external, U.FL");
+#else
+    gpio_set_level(board::rf_switch_select_pin, 0);
+    ESP_LOGI(TAG, "antenna: built-in");
+#endif
 #endif
 }
+
+#if !CONFIG_GATE_SIM
+// The name of this device in the home network (the DHCP host name). A failure leaves the default name.
+void apply_device_name()
+{
+    esp_netif_t *netif = esp_netif_get_handle_from_ifkey("WIFI_STA_DEF");
+    if (netif == nullptr || esp_netif_set_hostname(netif, CONFIG_GATE_DEVICE_NAME) != ESP_OK) {
+        ESP_LOGW(TAG, "could not set the network name");
+    }
+}
+
+// A service that does not start must not stop the gate, the LED or the BOOT button.
+void log_if_failed(const char *name, esp_err_t err)
+{
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "%s did not start: %s", name, esp_err_to_name(err));
+    }
+}
+#endif
 
 // After a fault reset the reason is logged, for the hang check (spec: reset by the task watchdog).
 void log_reset_reason()
@@ -105,20 +140,29 @@ extern "C" void app_main()
     ESP_ERROR_CHECK(relay_out_init());
     log_reset_reason();
     ESP_ERROR_CHECK(init_nvs());  // after relay_out_init: D1 is already driven low
-    select_builtin_antenna();
+    // The start goes into the log before settings_store_init may add EVENT_SETTINGS_DEFAULTED.
+    event_store_add(EVENT_BOOT, static_cast<int32_t>(esp_reset_reason()));
+    ESP_ERROR_CHECK(settings_store_init());
+    select_antenna();
 
-    ESP_ERROR_CHECK(flash_in_init());
+    ESP_ERROR_CHECK(reed_in_init());
+    gate_settings_t settings{};
+    settings_store_get(&settings);
 #if CONFIG_GATE_SIM
-    ESP_ERROR_CHECK(gate_task_start(sim_console_report));
+    ESP_ERROR_CHECK(gate_task_start(sim_console_report, settings));
     status_led_set_network(true, true);
 #else
     // Matter first, so the gate task's first status already has the endpoint to go to.
     ESP_ERROR_CHECK(matter_app_start(gate_task_command));
-    ESP_ERROR_CHECK(gate_task_start(matter_app_publish));
+    apply_device_name();
+    ESP_ERROR_CHECK(gate_task_start(matter_app_publish, settings));
 #endif
     ESP_ERROR_CHECK(status_led_start());
     ESP_ERROR_CHECK(boot_button_start(short_press, factory_reset_with_signal));
 #if CONFIG_GATE_SIM
     ESP_ERROR_CHECK(sim_console_start());
+#else
+    // Last: the page reads the gate task's snapshot and the settings store.
+    log_if_failed("device page", web_ui_start());
 #endif
 }
