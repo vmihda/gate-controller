@@ -1,4 +1,4 @@
-/* What Home is shown, from the status the gate task publishes: the table in the "Состояние в Home" section of
+/* What Home is shown, from the status the gate task publishes: the table in the "Стан у Home" section of
  * the spec. The decisions are made here; matter_app only turns them into the SDK values of the selected Matter
  * device type (Closure, Window Covering, Door Lock). Pure C, no heap, no ESP-IDF dependency. */
 #ifndef GATE_VIEW_H

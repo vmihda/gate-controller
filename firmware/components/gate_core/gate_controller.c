@@ -4,7 +4,7 @@
 
 #include "gate_config.h"
 
-/* The owner's rule: at most one pulse per Home command (spec, "Команды"). */
+/* The owner's rule: at most one pulse per Home command (spec, "Команди"). */
 _Static_assert(GATE_MAX_PULSES == 1u, "one pulse per command");
 _Static_assert(GATE_PULSE_MS < 1500u, "the spec allows at most 1.5 s of relay contact");
 

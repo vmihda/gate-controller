@@ -1,6 +1,6 @@
 // Matter node with one gate endpoint of the device type picked by GATE_ENDPOINT_KIND (Closure, Window
 // Covering or Door Lock). Home shows only the gate: its position and motion, open and close, a command error
-// and a sensor fault, as the gate_view functions decide (spec, "Состояние в Home").
+// and a sensor fault, as the gate_view functions decide (spec, "Стан у Home").
 #pragma once
 
 #include <esp_err.h>

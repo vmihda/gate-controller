@@ -1,5 +1,5 @@
 /* Gate settings: the travel times and the pre-motion delay, their ranges, form parsing, and the time
- * windows derived from them. This is the only place the windows are computed (spec, "Тайминги").
+ * windows derived from them. This is the only place the windows are computed (spec, "Таймінги").
  * Pure C, no heap, no ESP-IDF. */
 #ifndef GATE_SETTINGS_H
 #define GATE_SETTINGS_H

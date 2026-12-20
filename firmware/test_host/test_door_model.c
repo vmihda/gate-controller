@@ -86,8 +86,8 @@ static void test_end_position_published_before_settle(void)
 
 // An obstacle or the photocell stops the door inside an end reed zone (the last centimetres of closing, or the
 // first ones of a closing from "open"), and the drive stands there for its reversal pause and maybe D before it
-// reverses: both end reeds settle after DOOR_END_SETTLE_MS + D + DOOR_REVERSE_MARGIN_MS (spec, "Установка
-// конечного положения").
+// reverses: both end reeds settle after DOOR_END_SETTLE_MS + D + DOOR_REVERSE_MARGIN_MS (spec, "Усталення
+// кінцевого положення").
 static void test_end_reeds_settle_after_delay_and_reverse_margin(void)
 {
     const bool closed_end[2] = {true, false};

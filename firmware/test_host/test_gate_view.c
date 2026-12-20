@@ -1,5 +1,5 @@
 // Host tests for gate_view: what Home is shown for each published status, by the table in the
-// "Состояние в Home" section of the spec, for Closure, Window Covering and Door Lock.
+// "Стан у Home" section of the spec, for Closure, Window Covering and Door Lock.
 #include <stdbool.h>
 #include <stddef.h>
 #include <string.h>

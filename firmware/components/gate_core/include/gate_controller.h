@@ -1,6 +1,6 @@
 /* Carries out the Home commands through the single SBS input of the LG-800: at most one relay pulse per
- * command, and only while the door stands (settled CLOSED or OPEN, or PARTIAL). See the "Команды" and
- * "Ошибки и неисправности" sections of the spec. Pure C, no heap, no ESP-IDF dependency. Times are uint32_t
+ * command, and only while the door stands (settled CLOSED or OPEN, or PARTIAL). See the "Команди" and
+ * "Помилки та несправності" sections of the spec. Pure C, no heap, no ESP-IDF dependency. Times are uint32_t
  * milliseconds and may wrap; they are only compared by subtraction. */
 #ifndef GATE_CONTROLLER_H
 #define GATE_CONTROLLER_H

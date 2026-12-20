@@ -1,5 +1,5 @@
 /* Reed switch filter: an integrating counter per input and a one-minute window of false deviations.
- * See the "Сигналы датчиков" section of the spec. Pure C, no heap, no ESP-IDF. */
+ * See the "Сигнали датчиків" section of the spec. Pure C, no heap, no ESP-IDF. */
 #ifndef REED_FILTER_H
 #define REED_FILTER_H
 

@@ -103,7 +103,7 @@ namespace ClosureControl = chip::app::Clusters::ClosureControl;
 
 class closure_delegate final : public ClosureControl::ClosureControlClusterDelegate {
 public:
-    // The gate has no stop command (spec, "Команды"): Stop is answered UNSUPPORTED_COMMAND and the gate
+    // The gate has no stop command (spec, "Команди"): Stop is answered UNSUPPORTED_COMMAND and the gate
     // goes on. The cluster lists Stop as accepted, because Positioning without Instantaneous requires it.
     Status HandleStopCommand() override { return Status::UnsupportedCommand; }
 

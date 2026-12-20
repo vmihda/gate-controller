@@ -361,11 +361,11 @@ def test_cut_table_covers_the_measured_routes(envelopes: dict[str, bd.Shape]) ->
     assert short == {}
     assert all(table[wire.name] == wire.cut_length for wire in hookups)
     # Cores: the jacket comes off far enough for the longest core route with slack, its ferrule and barrel.
-    strip = re.search(r"Оболочку снять на (\d+) мм", text)
+    strip = re.search(r"Оболонку зняти на (\d+) мм", text)
     assert strip is not None and float(strip[1]) == enc.JACKET_STRIP_MM
     longest = max(routed_length(envelopes[f"wire_{w.name}"], w) for w in enc.WIRES if w.kind == "core")
     assert enc.JACKET_STRIP_MM >= longest * (1 + enc.MIN_SLACK_RATIO) + enc.FERRULE_COLLAR + enc.FERRULE_BARREL
-    core = re.search(r"жилы зачистить на (\d+) мм", text)
+    core = re.search(r"жили зачистити на (\d+) мм", text)
     assert core is not None and float(core[1]) == enc.CORE_STRIP_MM == enc.FERRULE_BARREL
 
 

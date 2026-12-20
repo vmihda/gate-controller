@@ -2,7 +2,7 @@
 // order of the gate task: the reed levels of lg_sim -> reed_filter x2 -> door_model_on_reeds ->
 // door_model_tick -> gate_controller_step -> on a started pulse: pulse_spacing, SBS closed in lg_sim for
 // GATE_PULSE_MS and door_model_on_pulse in the same step -> a fresh snapshot -> gate_status_make ->
-// gate_view_update. After every step the invariants of the spec ("Тесты на компьютере", 1-9) are checked.
+// gate_view_update. After every step the invariants of the spec ("Тести на комп'ютері", 1-9) are checked.
 // The scenarios follow the bench list of the spec ("Стенд", 1-12); the random sequences run a settings grid
 // with every lg_sim variant. The whole file runs from t0 = 0 and from just before the uint32_t wrap.
 #include <stdbool.h>
@@ -92,7 +92,7 @@ typedef struct rig {
     // auto-close, or a travel already under way on an end reed at a device reboot); see unseen_activity().
     bool unseen;
     // The drive's first travel after its power came back (slow or shifted homing), from its first motion until
-    // it stands again: invisible motion by the spec too (invariant 1, "Риски").
+    // it stands again: invisible motion by the spec too (invariant 1, "Ризики").
     bool power_travel_pending;
     bool power_travel;
 
@@ -203,7 +203,7 @@ static void device_boot(rig_t *r)
 }
 
 // DOOR_END_SETTLE_MS is the measured time from a reed switching to the motor stop, plus 1 s (spec,
-// "Тайминги"); a drive that takes longer gets a larger constant from the site measurement. The test drive
+// "Таймінги"); a drive that takes longer gets a larger constant from the site measurement. The test drive
 // keeps to that: its reed zones are narrowed until the slowest travel, slow homing included, crosses a zone
 // in DOOR_END_SETTLE_MS - 1 s. The zones lie in the soft stop, where a permille takes
 // 2 x travel / (1000 + soft) ms (lg_sim.c, budget_per_ms and SOFT_COST_FACTOR).
@@ -279,7 +279,7 @@ static void run_schedules(rig_t *r)
 // right after lg_sim_tick so that a pulse in the same step already sees it; a wall or remote press
 // (wall_press); a travel under way on an end reed at a device reboot (device_boot). It ends when the model sees
 // a departure or the drive stands. Invariants 1 (drive standing) and 7 are not checked meanwhile: such motion
-// is invisible for the device (spec, invariant 1 and "Риски").
+// is invisible for the device (spec, invariant 1 and "Ризики").
 static void drive_started_by_itself(rig_t *r, bool busy_before_tick)
 {
     if (!busy_before_tick && lg_sim_moving(&r->sim)) {
@@ -486,7 +486,7 @@ static bool not_fault(const rig_t *r)
     return r->door.state != GATE_STATE_FAULT;
 }
 
-// A Home command. The same command as the running one changes nothing (spec, "Команды"), so it is not a
+// A Home command. The same command as the running one changes nothing (spec, "Команди"), so it is not a
 // new command for the bookkeeping either.
 static void command(rig_t *r, gate_cmd_t cmd)
 {
@@ -530,7 +530,7 @@ static void wall_press(rig_t *r)
 // Pause between the drive standing and the next remote press of the shuttle.
 #define SHUTTLE_IDLE_MS 800u
 
-// Someone driving the door with the remote again and again (spec, "Сроки команды": "их снова и снова гоняют
+// Someone driving the door with the remote again and again (spec, "Терміни команди": "їх знову й знову ганяють
 // пультом"): a press soon after every stop, so the door travels from reed to reed and, with a short pre-move
 // delay, leaves each reed before it settles.
 static void shuttle_step(rig_t *r)

@@ -107,7 +107,7 @@ esp_err_t send_json(httpd_req_t *req, const char *json, int length)
 {
     if (length < 0) {
         ESP_LOGE(TAG, "%s: the response does not fit in %u bytes", req->uri, WEB_JSON_BYTES);
-        return send_error(req, HTTPD_500, "Ошибка устройства");
+        return send_error(req, HTTPD_500, "Помилка пристрою");
     }
     httpd_resp_set_type(req, "application/json");
     return httpd_resp_send(req, json, length);
@@ -125,7 +125,7 @@ bool is_authorized(httpd_req_t *req)
     // Slows down password guessing: requests run one at a time in the server task.
     vTaskDelay(failed_login_delay);
     httpd_resp_set_hdr(req, "WWW-Authenticate", "Basic realm=\"Gate controller\"");
-    send_error(req, "401 Unauthorized", "Нужен пароль");
+    send_error(req, "401 Unauthorized", "Потрібен пароль");
     return false;
 }
 
@@ -136,7 +136,7 @@ bool has_request_header(httpd_req_t *req)
     if (httpd_req_get_hdr_value_len(req, "X-Gate-Request") > 0) {
         return true;
     }
-    send_error(req, "403 Forbidden", "Недопустимый запрос");
+    send_error(req, "403 Forbidden", "Недопустимий запит");
     return false;
 }
 
@@ -245,7 +245,7 @@ esp_err_t handle_settings_post(httpd_req_t *req)
     // Zero-filled and larger than the body, so the body ends with a NUL for the parser.
     std::array<char, settings_body_max_bytes> body{};
     if (req->content_len == 0 || req->content_len >= body.size()) {
-        return send_error(req, HTTPD_400, "Неверный размер запроса");
+        return send_error(req, HTTPD_400, "Неправильний розмір запиту");
     }
     size_t total = 0;
     while (total < req->content_len) {
@@ -257,12 +257,12 @@ esp_err_t handle_settings_post(httpd_req_t *req)
     }
     // A NUL inside the body would hide the rest of it from the parser.
     if (std::strlen(body.data()) != total) {
-        return send_error(req, HTTPD_400, "Проверьте введённые значения");
+        return send_error(req, HTTPD_400, "Перевірте введені значення");
     }
 
     gate_settings_t parsed{};
     if (!gate_settings_from_form(body.data(), &parsed)) {
-        return send_error(req, HTTPD_400, "Проверьте введённые значения");
+        return send_error(req, HTTPD_400, "Перевірте введені значення");
     }
     // Only this handler changes the settings, and the server runs one request at a time.
     gate_settings_t previous{};
@@ -270,7 +270,7 @@ esp_err_t handle_settings_post(httpd_req_t *req)
     const esp_err_t err = settings_store_set(&parsed);
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "settings not saved: %s", esp_err_to_name(err));
-        return send_error(req, HTTPD_500, "Ошибка записи в память устройства");
+        return send_error(req, HTTPD_500, "Помилка запису в пам'ять пристрою");
     }
     gate_task_set_settings(parsed);
     log_setting_changes(previous, parsed);
@@ -353,7 +353,7 @@ esp_err_t handle_demo(httpd_req_t *req)
         return send_ok(req);
     }
 #endif
-    return send_error(req, HTTPD_404, "Нет такого действия");
+    return send_error(req, HTTPD_404, "Немає такої дії");
 }
 
 }  // namespace

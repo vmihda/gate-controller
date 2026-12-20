@@ -1,7 +1,7 @@
 /* Model of the Alutech Levigato LG-800 garage door drive, seen from its SBS input and two reed switches.
  * Shared by the host tests, the bench emulator and the demo build. Pure C11, no heap, no ESP-IDF.
  *
- * Manual facts (spec, section "Привод Alutech Levigato LG-800"): SBS steps OPEN, STOP, CLOSE, STOP, OPEN...;
+ * Manual facts (spec, section "Привід Alutech Levigato LG-800"): SBS steps OPEN, STOP, CLOSE, STOP, OPEN...;
  * an obstacle while opening stops at once; an obstacle or the photocell (PH1) while closing stops, then
  * opens fully; PH1 acts only while closing; closing is about 20 % slower than opening; P8-f2 delays every
  * start by 0..10 s; the STOP input S stops the movement or prevents it from starting; P4 auto-closes after
@@ -140,7 +140,7 @@ typedef struct lg_sim {
 } lg_sim_t;
 
 /* 30 s opening, 36 s closing (20 % slower), 10 s delay, auto-close off; zones and variants are
- * assumptions until the site check (spec, "Неизвестные"). */
+ * assumptions until the site check (spec, "Невідомі"). */
 void lg_sim_default_config(lg_sim_config_t *cfg);
 
 /* Powered, standing at position_permille (clamped to 0..1000), 0 closed. The next step leaves an end;

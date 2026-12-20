@@ -1,5 +1,5 @@
 // The two reed switch inputs, D3 ("closed") and D4 ("open"). Each input has R1 10 kOhm to 3V3 and R2 22 kOhm
-// with C1 1 uF on the board (spec, "Вход геркона"); a closed reed pulls the line to ground. The gate task
+// with C1 1 uF on the board (spec, "Вхід геркона"); a closed reed pulls the line to ground. The gate task
 // samples them every GATE_STEP_MS and filters them itself (reed_filter), so there are no interrupts here.
 #pragma once
 

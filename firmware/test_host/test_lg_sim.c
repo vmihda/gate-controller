@@ -1,5 +1,5 @@
 // Host tests for lg_sim, the model of the Alutech LG-800 drive, against the operator manual facts
-// (spec, section "Привод Alutech Levigato LG-800") and the named variants of what the manual does not say.
+// (spec, section "Привід Alutech Levigato LG-800") and the named variants of what the manual does not say.
 // Every time is relative to g_t0; the whole file runs from t0 = 0 and from just before the uint32_t wrap.
 #include <stdbool.h>
 #include <stdint.h>

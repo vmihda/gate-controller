@@ -1,5 +1,5 @@
 /* Door timing constants shared by the gate core and the firmware. The values hold until the site
- * measurement (spec, "Тайминги"). */
+ * measurement (spec, "Таймінги"). */
 #ifndef DOOR_TIMING_H
 #define DOOR_TIMING_H
 

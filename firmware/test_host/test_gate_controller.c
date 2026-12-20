@@ -12,7 +12,7 @@
 #include "gate_settings.h"
 #include "minitest.h"
 
-// Windows of the default settings (30, 30, 10), spec "Тайминги".
+// Windows of the default settings (30, 30, 10), spec "Таймінги".
 #define CONFIRM_MS 13500u
 #define WINDOW_MS 97000u
 #define MAX_WAIT_MS 125500u

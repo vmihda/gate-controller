@@ -1,5 +1,5 @@
 /* Door model: the door state from the two filtered reed switch levels, the device's own pulses, time
- * and settings. See the "Модель ворот" section of the spec. Pure C, no heap, no ESP-IDF; times are
+ * and settings. See the "Модель воріт" section of the spec. Pure C, no heap, no ESP-IDF; times are
  * uint32_t ms that wrap and are compared only by subtraction. */
 #ifndef DOOR_MODEL_H
 #define DOOR_MODEL_H

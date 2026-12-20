@@ -1,12 +1,12 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" width="297mm" height="210mm" viewBox="0 0 297 210" font-family="Arial, Helvetica, sans-serif">
-<title>Плата устройства ворот: раскладка на монтажной плате 5 × 7 см</title>
+<title>Плата пристрою воріт: розкладка на монтажній платі 5 × 7 см</title>
 <rect x="0" y="0" width="297" height="210" fill="#ffffff"/>
-<text x="10" y="9" font-size="4" text-anchor="start" fill="#212529" font-weight="bold">Плата устройства ворот: XIAO ESP32-C6, входы герконов, клеммы. Монтажная плата 5 × 7 см, масштаб 2 : 1</text>
-<text x="10" y="14.5" font-size="2.6" text-anchor="start" fill="#495057">Печатать на A4 альбомном в масштабе 100 %: шаг отверстий на листе 5,08 мм. Таблица цепей, порядок пайки и проверки: docs/wiring.md, раздел 4.</text>
+<text x="10" y="9" font-size="4" text-anchor="start" fill="#212529" font-weight="bold">Плата пристрою воріт: XIAO ESP32-C6, входи герконів, клеми. Монтажна плата 5 × 7 см, масштаб 2 : 1</text>
+<text x="10" y="14.5" font-size="2.6" text-anchor="start" fill="#495057">Друкувати на A4 альбомно в масштабі 100 %: крок отворів на аркуші 5,08 мм. Таблиця кіл, порядок паяння і перевірки: docs/wiring.md, розділ 4.</text>
 <rect x="18" y="30" width="100" height="140" rx="1.5" fill="#eef5e6" stroke="#5c7f4a" stroke-width="0.5"/>
-<text x="68" y="19.5" font-size="3.6" text-anchor="middle" fill="#212529" font-weight="bold">Вид сверху: детали</text>
-<text x="68" y="23.5" font-size="2.4" text-anchor="middle" fill="#495057">USB-C у верхнего края, A1 в левом верхнем углу</text>
+<text x="68" y="19.5" font-size="3.6" text-anchor="middle" fill="#212529" font-weight="bold">Вигляд згори: деталі</text>
+<text x="68" y="23.5" font-size="2.4" text-anchor="middle" fill="#495057">USB-C біля верхнього краю, A1 у лівому верхньому куті</text>
 <text x="24.82" y="28.4" font-size="2.4" text-anchor="middle" fill="#343a40" font-weight="bold">A</text>
 <text x="24.82" y="173.6" font-size="2.4" text-anchor="middle" fill="#343a40" font-weight="bold">A</text>
 <text x="29.9" y="28.4" font-size="2.4" text-anchor="middle" fill="#343a40" font-weight="bold">B</text>
@@ -959,10 +959,10 @@
 <rect x="67.98" y="35.82" width="35.6" height="42" rx="1.5" fill="#364fc7" fill-opacity="0.08" stroke="#364fc7" stroke-width="0.5"/>
 <text x="85.78" y="32.02" font-size="2.2" text-anchor="middle" fill="#495057" font-weight="bold">USB-C</text>
 <text x="85.78" y="52.82" font-size="2" text-anchor="middle" fill="#364fc7" font-weight="bold">XIAO ESP32-C6</text>
-<text x="85.78" y="56.82" font-size="1.8" text-anchor="middle" fill="#364fc7">на штырях 2 × 7</text>
-<text x="85.78" y="60.42" font-size="1.7" text-anchor="middle" fill="#364fc7">верх открыт:</text>
-<text x="85.78" y="62.82" font-size="1.7" text-anchor="middle" fill="#364fc7">светодиод и кнопки</text>
-<text x="85.78" y="65.22" font-size="1.7" text-anchor="middle" fill="#364fc7">видны</text>
+<text x="85.78" y="56.82" font-size="1.8" text-anchor="middle" fill="#364fc7">на штирях 2 × 7</text>
+<text x="85.78" y="60.42" font-size="1.7" text-anchor="middle" fill="#364fc7">верх відкритий:</text>
+<text x="85.78" y="62.82" font-size="1.7" text-anchor="middle" fill="#364fc7">світлодіод і кнопки</text>
+<text x="85.78" y="65.22" font-size="1.7" text-anchor="middle" fill="#364fc7">видно</text>
 <rect x="69.04" y="40.08" width="3" height="3" fill="#ced4da" stroke="#212529" stroke-width="0.3"/>
 <text x="72.94" y="42.38" font-size="2.1" text-anchor="start" fill="#868e96">D0</text>
 <rect x="69.04" y="45.16" width="3" height="3" fill="#7048e8" stroke="#212529" stroke-width="0.3"/>
@@ -998,7 +998,7 @@
 <circle cx="106.1" cy="107.62" r="1.15" fill="#e8590c" stroke="#212529" stroke-width="0.25"/>
 <line x1="85.78" y1="117.78" x2="106.1" y2="117.78" stroke="#868e96" stroke-width="0.7"/>
 <rect x="89.44" y="115.28" width="13" height="5" rx="1.6" fill="#f3d9a4" stroke="#8a6d3b" stroke-width="0.35"/>
-<text x="95.94" y="118.48" font-size="1.9" text-anchor="middle" fill="#212529" font-weight="bold">R1-О 10 кОм</text>
+<text x="95.94" y="118.48" font-size="1.9" text-anchor="middle" fill="#212529" font-weight="bold">R1-В 10 кОм</text>
 <circle cx="85.78" cy="117.78" r="1.15" fill="#a0522d" stroke="#212529" stroke-width="0.25"/>
 <circle cx="106.1" cy="117.78" r="1.15" fill="#e8590c" stroke="#212529" stroke-width="0.25"/>
 <line x1="34.98" y1="87.3" x2="34.98" y2="107.62" stroke="#868e96" stroke-width="0.7"/>
@@ -1008,7 +1008,7 @@
 <circle cx="34.98" cy="107.62" r="1.15" fill="#74b816" stroke="#212529" stroke-width="0.25"/>
 <line x1="80.7" y1="87.3" x2="80.7" y2="117.78" stroke="#868e96" stroke-width="0.7"/>
 <rect x="78.2" y="96.04" width="5" height="13" rx="1.6" fill="#f3d9a4" stroke="#8a6d3b" stroke-width="0.35"/>
-<text x="81.4" y="102.54" font-size="1.9" text-anchor="middle" fill="#212529" font-weight="bold" transform="rotate(-90 81.4 102.54)">R2-О 22 кОм</text>
+<text x="81.4" y="102.54" font-size="1.9" text-anchor="middle" fill="#212529" font-weight="bold" transform="rotate(-90 81.4 102.54)">R2-В 22 кОм</text>
 <circle cx="80.7" cy="87.3" r="1.15" fill="#0ca678" stroke="#212529" stroke-width="0.25"/>
 <circle cx="80.7" cy="117.78" r="1.15" fill="#a0522d" stroke="#212529" stroke-width="0.25"/>
 <line x1="24.82" y1="77.14" x2="24.82" y2="97.46" stroke="#868e96" stroke-width="0.7"/>
@@ -1023,7 +1023,7 @@
 <circle cx="50.22" cy="87.3" r="1.15" fill="#1c7ed6" stroke="#212529" stroke-width="0.25"/>
 <circle cx="50.22" cy="97.46" r="1.15" fill="#212529" stroke="#212529" stroke-width="0.25"/>
 <rect x="59.46" y="84.38" width="12" height="16" rx="1.2" fill="#fff3bf" fill-opacity="0.85" stroke="#b08900" stroke-width="0.35"/>
-<text x="65.46" y="91.48" font-size="2.1" text-anchor="middle" fill="#212529" font-weight="bold">C1-О</text>
+<text x="65.46" y="91.48" font-size="2.1" text-anchor="middle" fill="#212529" font-weight="bold">C1-В</text>
 <text x="65.46" y="93.98" font-size="1.8" text-anchor="middle" fill="#212529">1 мкФ</text>
 <text x="65.46" y="95.98" font-size="1.8" text-anchor="middle" fill="#212529">63 В</text>
 <circle cx="65.46" cy="87.3" r="1.15" fill="#0ca678" stroke="#212529" stroke-width="0.25"/>
@@ -1031,8 +1031,8 @@
 <rect x="24.98" y="140.66" width="20" height="15.2" rx="0.8" fill="#74c0fc" fill-opacity="0.45" stroke="#1864ab" stroke-width="0.4"/>
 <rect x="27.7" y="154.46" width="4.4" height="1.4" fill="#1864ab" fill-opacity="0.6"/>
 <rect x="37.86" y="154.46" width="4.4" height="1.4" fill="#1864ab" fill-opacity="0.6"/>
-<text x="34.98" y="159.26" font-size="2.6" text-anchor="middle" fill="#1864ab" font-weight="bold">ЗАКРЫТО</text>
-<text x="34.98" y="162.06" font-size="1.7" text-anchor="middle" fill="#1864ab">ввод проводов с края</text>
+<text x="34.98" y="159.26" font-size="2.6" text-anchor="middle" fill="#1864ab" font-weight="bold">ЗАКРИТО</text>
+<text x="34.98" y="162.06" font-size="1.7" text-anchor="middle" fill="#1864ab">ввід дротів із краю</text>
 <circle cx="29.9" cy="148.26" r="2.7" fill="none" stroke="#1864ab" stroke-width="0.35"/>
 <text x="29.9" y="144.86" font-size="2.4" text-anchor="middle" fill="#1864ab" font-weight="bold">−</text>
 <circle cx="40.06" cy="148.26" r="2.7" fill="none" stroke="#1864ab" stroke-width="0.35"/>
@@ -1043,7 +1043,7 @@
 <rect x="58.18" y="154.46" width="4.4" height="1.4" fill="#1864ab" fill-opacity="0.6"/>
 <rect x="68.34" y="154.46" width="4.4" height="1.4" fill="#1864ab" fill-opacity="0.6"/>
 <text x="65.46" y="159.26" font-size="2.6" text-anchor="middle" fill="#1864ab" font-weight="bold">РЕЛЕ</text>
-<text x="65.46" y="162.06" font-size="1.7" text-anchor="middle" fill="#1864ab">ввод проводов с края</text>
+<text x="65.46" y="162.06" font-size="1.7" text-anchor="middle" fill="#1864ab">ввід дротів із краю</text>
 <circle cx="60.38" cy="148.26" r="2.7" fill="none" stroke="#1864ab" stroke-width="0.35"/>
 <text x="60.38" y="144.86" font-size="1.8" text-anchor="middle" fill="#1864ab" font-weight="bold">COM</text>
 <circle cx="70.54" cy="148.26" r="2.7" fill="none" stroke="#1864ab" stroke-width="0.35"/>
@@ -1053,8 +1053,8 @@
 <rect x="85.94" y="140.66" width="20" height="15.2" rx="0.8" fill="#74c0fc" fill-opacity="0.45" stroke="#1864ab" stroke-width="0.4"/>
 <rect x="88.66" y="154.46" width="4.4" height="1.4" fill="#1864ab" fill-opacity="0.6"/>
 <rect x="98.82" y="154.46" width="4.4" height="1.4" fill="#1864ab" fill-opacity="0.6"/>
-<text x="95.94" y="159.26" font-size="2.6" text-anchor="middle" fill="#1864ab" font-weight="bold">ОТКРЫТО</text>
-<text x="95.94" y="162.06" font-size="1.7" text-anchor="middle" fill="#1864ab">ввод проводов с края</text>
+<text x="95.94" y="159.26" font-size="2.6" text-anchor="middle" fill="#1864ab" font-weight="bold">ВІДКРИТО</text>
+<text x="95.94" y="162.06" font-size="1.7" text-anchor="middle" fill="#1864ab">ввід дротів із краю</text>
 <circle cx="90.86" cy="148.26" r="2.7" fill="none" stroke="#1864ab" stroke-width="0.35"/>
 <text x="90.86" y="144.86" font-size="2.4" text-anchor="middle" fill="#1864ab" font-weight="bold">+</text>
 <circle cx="101.02" cy="148.26" r="2.7" fill="none" stroke="#1864ab" stroke-width="0.35"/>
@@ -1077,8 +1077,8 @@
 <circle cx="70.54" cy="138.1" r="2.0" fill="none" stroke="#e0a800" stroke-width="0.4" stroke-dasharray="0.8 0.5"/>
 <text x="72.94" y="135.5" font-size="1.9" text-anchor="start" fill="#e0a800" font-weight="bold" stroke="#ffffff" stroke-width="0.6" paint-order="stroke" stroke-linejoin="round">NO реле</text>
 <rect x="140" y="30" width="100" height="140" rx="1.5" fill="#eef5e6" stroke="#5c7f4a" stroke-width="0.5"/>
-<text x="190" y="19.5" font-size="3.6" text-anchor="middle" fill="#212529" font-weight="bold">Вид снизу: провода и пайка (зеркально)</text>
-<text x="190" y="23.5" font-size="2.4" text-anchor="middle" fill="#495057">плата перевёрнута слева направо: столбец A справа</text>
+<text x="190" y="19.5" font-size="3.6" text-anchor="middle" fill="#212529" font-weight="bold">Вигляд знизу: дроти і паяння (дзеркально)</text>
+<text x="190" y="23.5" font-size="2.4" text-anchor="middle" fill="#495057">плата перевернута зліва направо: стовпець A праворуч</text>
 <text x="233.18" y="28.4" font-size="2.4" text-anchor="middle" fill="#343a40" font-weight="bold">A</text>
 <text x="233.18" y="173.6" font-size="2.4" text-anchor="middle" fill="#343a40" font-weight="bold">A</text>
 <text x="228.1" y="28.4" font-size="2.4" text-anchor="middle" fill="#343a40" font-weight="bold">B</text>
@@ -2028,7 +2028,7 @@
 <circle cx="146.82" cy="158.42" r="1.75" fill="#d8cfb8" stroke="#a89f86" stroke-width="0.15" opacity="0.35"/>
 <circle cx="146.82" cy="158.42" r="0.85" fill="#ffffff" opacity="0.35"/>
 <rect x="154.42" y="35.82" width="35.6" height="42" rx="1.5" fill="none" stroke="#adb5bd" stroke-width="0.35" stroke-dasharray="1.2 0.8"/>
-<text x="172.22" y="38.42" font-size="1.7" text-anchor="middle" fill="#868e96" stroke="#ffffff" stroke-width="0.6" paint-order="stroke" stroke-linejoin="round">XIAO на другой стороне</text>
+<text x="172.22" y="38.42" font-size="1.7" text-anchor="middle" fill="#868e96" stroke="#ffffff" stroke-width="0.6" paint-order="stroke" stroke-linejoin="round">XIAO з іншого боку</text>
 <rect x="155.56" y="105.12" width="13" height="5" rx="1" fill="none" stroke="#adb5bd" stroke-width="0.3" stroke-dasharray="1 0.7"/>
 <rect x="155.56" y="115.28" width="13" height="5" rx="1" fill="none" stroke="#adb5bd" stroke-width="0.3" stroke-dasharray="1 0.7"/>
 <rect x="220.52" y="90.96" width="5" height="13" rx="1" fill="none" stroke="#adb5bd" stroke-width="0.3" stroke-dasharray="1 0.7"/>
@@ -2276,81 +2276,81 @@
 <circle cx="187.46" cy="138.1" r="1.25" fill="#e0a800" stroke="#212529" stroke-width="0.35"/>
 <circle cx="187.46" cy="138.1" r="2.0" fill="none" stroke="#e0a800" stroke-width="0.4" stroke-dasharray="0.8 0.5"/>
 <text x="172.22" y="105.22" font-size="1.8" text-anchor="middle" fill="#495057" stroke="#ffffff" stroke-width="0.6" paint-order="stroke" stroke-linejoin="round">R1-З</text>
-<text x="172.22" y="121.38" font-size="1.8" text-anchor="middle" fill="#495057" stroke="#ffffff" stroke-width="0.6" paint-order="stroke" stroke-linejoin="round">R1-О</text>
+<text x="172.22" y="121.38" font-size="1.8" text-anchor="middle" fill="#495057" stroke="#ffffff" stroke-width="0.6" paint-order="stroke" stroke-linejoin="round">R1-В</text>
 <text x="223.02" y="84.9" font-size="1.8" text-anchor="middle" fill="#495057" stroke="#ffffff" stroke-width="0.6" paint-order="stroke" stroke-linejoin="round">R2-З</text>
-<text x="177.3" y="84.9" font-size="1.8" text-anchor="middle" fill="#495057" stroke="#ffffff" stroke-width="0.6" paint-order="stroke" stroke-linejoin="round">R2-О</text>
+<text x="177.3" y="84.9" font-size="1.8" text-anchor="middle" fill="#495057" stroke="#ffffff" stroke-width="0.6" paint-order="stroke" stroke-linejoin="round">R2-В</text>
 <text x="233.18" y="74.74" font-size="1.8" text-anchor="middle" fill="#495057" stroke="#ffffff" stroke-width="0.6" paint-order="stroke" stroke-linejoin="round">R3</text>
 <text x="207.78" y="84.9" font-size="1.8" text-anchor="middle" fill="#495057" stroke="#ffffff" stroke-width="0.6" paint-order="stroke" stroke-linejoin="round">C1-З</text>
-<text x="192.54" y="84.9" font-size="1.8" text-anchor="middle" fill="#495057" stroke="#ffffff" stroke-width="0.6" paint-order="stroke" stroke-linejoin="round">C1-О</text>
+<text x="192.54" y="84.9" font-size="1.8" text-anchor="middle" fill="#495057" stroke="#ffffff" stroke-width="0.6" paint-order="stroke" stroke-linejoin="round">C1-В</text>
 <text x="228.1" y="152.26" font-size="2.2" text-anchor="middle" fill="#1864ab" font-weight="bold" stroke="#ffffff" stroke-width="0.6" paint-order="stroke" stroke-linejoin="round">−</text>
 <text x="217.94" y="152.26" font-size="2.2" text-anchor="middle" fill="#1864ab" font-weight="bold" stroke="#ffffff" stroke-width="0.6" paint-order="stroke" stroke-linejoin="round">+</text>
-<text x="223.02" y="155.66" font-size="2.2" text-anchor="middle" fill="#1864ab" font-weight="bold">ЗАКРЫТО</text>
+<text x="223.02" y="155.66" font-size="2.2" text-anchor="middle" fill="#1864ab" font-weight="bold">ЗАКРИТО</text>
 <text x="197.62" y="152.26" font-size="1.7" text-anchor="middle" fill="#1864ab" font-weight="bold" stroke="#ffffff" stroke-width="0.6" paint-order="stroke" stroke-linejoin="round">COM</text>
 <text x="187.46" y="152.26" font-size="1.7" text-anchor="middle" fill="#1864ab" font-weight="bold" stroke="#ffffff" stroke-width="0.6" paint-order="stroke" stroke-linejoin="round">NO</text>
 <text x="192.54" y="155.66" font-size="2.2" text-anchor="middle" fill="#1864ab" font-weight="bold">РЕЛЕ</text>
 <text x="167.14" y="152.26" font-size="2.2" text-anchor="middle" fill="#1864ab" font-weight="bold" stroke="#ffffff" stroke-width="0.6" paint-order="stroke" stroke-linejoin="round">+</text>
 <text x="156.98" y="152.26" font-size="2.2" text-anchor="middle" fill="#1864ab" font-weight="bold" stroke="#ffffff" stroke-width="0.6" paint-order="stroke" stroke-linejoin="round">−</text>
-<text x="162.06" y="155.66" font-size="2.2" text-anchor="middle" fill="#1864ab" font-weight="bold">ОТКРЫТО</text>
+<text x="162.06" y="155.66" font-size="2.2" text-anchor="middle" fill="#1864ab" font-weight="bold">ВІДКРИТО</text>
 <text x="149.9" y="83.02" font-size="2.1" text-anchor="end" fill="#e8590c" font-weight="bold" stroke="#ffffff" stroke-width="0.6" paint-order="stroke" stroke-linejoin="round">3V3</text>
 <text x="231.18" y="123.66" font-size="2.1" text-anchor="end" fill="#212529" font-weight="bold" stroke="#ffffff" stroke-width="0.6" paint-order="stroke" stroke-linejoin="round">GND</text>
 <text x="217.94" y="44.26" font-size="2.1" text-anchor="middle" fill="#7048e8" font-weight="bold" stroke="#ffffff" stroke-width="0.6" paint-order="stroke" stroke-linejoin="round">D1</text>
 <text x="209.78" y="72.86" font-size="2.1" text-anchor="start" fill="#1c7ed6" font-weight="bold" stroke="#ffffff" stroke-width="0.6" paint-order="stroke" stroke-linejoin="round">D3</text>
 <text x="175.3" y="72.86" font-size="2.1" text-anchor="end" fill="#0ca678" font-weight="bold" stroke="#ffffff" stroke-width="0.6" paint-order="stroke" stroke-linejoin="round">D4</text>
-<text x="215.94" y="128.74" font-size="2.1" text-anchor="end" fill="#74b816" font-weight="bold" stroke="#ffffff" stroke-width="0.6" paint-order="stroke" stroke-linejoin="round">+ ЗАКРЫТО</text>
-<text x="174.22" y="133.82" font-size="2.1" text-anchor="start" fill="#a0522d" font-weight="bold" stroke="#ffffff" stroke-width="0.6" paint-order="stroke" stroke-linejoin="round">+ ОТКРЫТО</text>
+<text x="215.94" y="128.74" font-size="2.1" text-anchor="end" fill="#74b816" font-weight="bold" stroke="#ffffff" stroke-width="0.6" paint-order="stroke" stroke-linejoin="round">+ ЗАКРИТО</text>
+<text x="174.22" y="133.82" font-size="2.1" text-anchor="start" fill="#a0522d" font-weight="bold" stroke="#ffffff" stroke-width="0.6" paint-order="stroke" stroke-linejoin="round">+ ВІДКРИТО</text>
 <text x="199.62" y="143.98" font-size="2.1" text-anchor="start" fill="#d6336c" font-weight="bold" stroke="#ffffff" stroke-width="0.6" paint-order="stroke" stroke-linejoin="round">РЕЛЕ COM</text>
 <text x="185.46" y="143.98" font-size="2.1" text-anchor="end" fill="#e0a800" font-weight="bold" stroke="#ffffff" stroke-width="0.6" paint-order="stroke" stroke-linejoin="round">РЕЛЕ NO</text>
 <text x="162.81" y="130.48" font-size="2.1" text-anchor="middle" fill="#212529" font-weight="bold" transform="rotate(-90 162.81 130.48)" stroke="#ffffff" stroke-width="0.6" paint-order="stroke" stroke-linejoin="round">GND</text>
 <text x="197.62" y="100.86" font-size="2.1" text-anchor="middle" fill="#212529" font-weight="bold" stroke="#ffffff" stroke-width="0.6" paint-order="stroke" stroke-linejoin="round">GND</text>
-<text x="197.62" y="111.02" font-size="2.1" text-anchor="middle" fill="#74b816" font-weight="bold" stroke="#ffffff" stroke-width="0.6" paint-order="stroke" stroke-linejoin="round">+ ЗАКРЫТО</text>
-<text x="250" y="24" font-size="3" text-anchor="start" fill="#212529" font-weight="bold">Цепи</text>
+<text x="197.62" y="111.02" font-size="2.1" text-anchor="middle" fill="#74b816" font-weight="bold" stroke="#ffffff" stroke-width="0.6" paint-order="stroke" stroke-linejoin="round">+ ЗАКРИТО</text>
+<text x="250" y="24" font-size="3" text-anchor="start" fill="#212529" font-weight="bold">Кола</text>
 <line x1="250" y1="28.2" x2="256" y2="28.2" stroke="#e8590c" stroke-width="1.7" stroke-linecap="round"/>
 <text x="258" y="29" font-size="2.4" text-anchor="start" fill="#e8590c" font-weight="bold">3V3</text>
-<text x="258" y="32" font-size="1.9" text-anchor="start" fill="#495057">питание 3,3 В от XIAO</text>
+<text x="258" y="32" font-size="1.9" text-anchor="start" fill="#495057">живлення 3,3 В від XIAO</text>
 <line x1="250" y1="35.6" x2="256" y2="35.6" stroke="#212529" stroke-width="1.7" stroke-linecap="round"/>
 <text x="258" y="36.4" font-size="2.4" text-anchor="start" fill="#212529" font-weight="bold">GND</text>
 <text x="258" y="39.4" font-size="1.9" text-anchor="start" fill="#495057">земля XIAO</text>
 <line x1="250" y1="43" x2="256" y2="43" stroke="#c92a2a" stroke-width="1.7" stroke-linecap="round"/>
 <text x="258" y="43.8" font-size="2.4" text-anchor="start" fill="#c92a2a" font-weight="bold">5V</text>
-<text x="258" y="46.8" font-size="1.9" text-anchor="start" fill="#495057">5 В от USB к модулю реле</text>
+<text x="258" y="46.8" font-size="1.9" text-anchor="start" fill="#495057">5 В від USB до модуля реле</text>
 <line x1="250" y1="50.4" x2="256" y2="50.4" stroke="#7048e8" stroke-width="1.7" stroke-linecap="round"/>
 <text x="258" y="51.2" font-size="2.4" text-anchor="start" fill="#7048e8" font-weight="bold">D1</text>
 <text x="258" y="54.2" font-size="1.9" text-anchor="start" fill="#495057">реле: IN модуля, R3 на GND</text>
 <line x1="250" y1="57.8" x2="256" y2="57.8" stroke="#1c7ed6" stroke-width="1.7" stroke-linecap="round"/>
 <text x="258" y="58.6" font-size="2.4" text-anchor="start" fill="#1c7ed6" font-weight="bold">D3</text>
-<text x="258" y="61.6" font-size="1.9" text-anchor="start" fill="#495057">вход «закрыто»</text>
+<text x="258" y="61.6" font-size="1.9" text-anchor="start" fill="#495057">вхід «закрито»</text>
 <line x1="250" y1="65.2" x2="256" y2="65.2" stroke="#0ca678" stroke-width="1.7" stroke-linecap="round"/>
 <text x="258" y="66" font-size="2.4" text-anchor="start" fill="#0ca678" font-weight="bold">D4</text>
-<text x="258" y="69" font-size="1.9" text-anchor="start" fill="#495057">вход «открыто»</text>
+<text x="258" y="69" font-size="1.9" text-anchor="start" fill="#495057">вхід «відкрито»</text>
 <line x1="250" y1="72.6" x2="256" y2="72.6" stroke="#74b816" stroke-width="1.7" stroke-linecap="round"/>
-<text x="258" y="73.4" font-size="2.4" text-anchor="start" fill="#74b816" font-weight="bold">+ ЗАКРЫТО</text>
-<text x="258" y="76.4" font-size="1.9" text-anchor="start" fill="#495057">клемма «+» ЗАКРЫТО</text>
+<text x="258" y="73.4" font-size="2.4" text-anchor="start" fill="#74b816" font-weight="bold">+ ЗАКРИТО</text>
+<text x="258" y="76.4" font-size="1.9" text-anchor="start" fill="#495057">клема «+» ЗАКРИТО</text>
 <line x1="250" y1="80" x2="256" y2="80" stroke="#a0522d" stroke-width="1.7" stroke-linecap="round"/>
-<text x="258" y="80.8" font-size="2.4" text-anchor="start" fill="#a0522d" font-weight="bold">+ ОТКРЫТО</text>
-<text x="258" y="83.8" font-size="1.9" text-anchor="start" fill="#495057">клемма «+» ОТКРЫТО</text>
+<text x="258" y="80.8" font-size="2.4" text-anchor="start" fill="#a0522d" font-weight="bold">+ ВІДКРИТО</text>
+<text x="258" y="83.8" font-size="1.9" text-anchor="start" fill="#495057">клема «+» ВІДКРИТО</text>
 <line x1="250" y1="87.4" x2="256" y2="87.4" stroke="#d6336c" stroke-width="1.7" stroke-linecap="round"/>
 <text x="258" y="88.2" font-size="2.4" text-anchor="start" fill="#d6336c" font-weight="bold">РЕЛЕ COM</text>
-<text x="258" y="91.2" font-size="1.9" text-anchor="start" fill="#495057">контакт реле, к GND привода</text>
+<text x="258" y="91.2" font-size="1.9" text-anchor="start" fill="#495057">контакт реле, до GND приводу</text>
 <line x1="250" y1="94.8" x2="256" y2="94.8" stroke="#e0a800" stroke-width="1.7" stroke-linecap="round"/>
 <text x="258" y="95.6" font-size="2.4" text-anchor="start" fill="#e0a800" font-weight="bold">РЕЛЕ NO</text>
-<text x="258" y="98.6" font-size="1.9" text-anchor="start" fill="#495057">контакт реле, к SBS привода</text>
-<text x="250" y="104" font-size="3" text-anchor="start" fill="#212529" font-weight="bold">Знаки</text>
+<text x="258" y="98.6" font-size="1.9" text-anchor="start" fill="#495057">контакт реле, до SBS приводу</text>
+<text x="250" y="104" font-size="3" text-anchor="start" fill="#212529" font-weight="bold">Позначки</text>
 <rect x="251.5" y="106.7" width="3" height="3" fill="#ced4da" stroke="#212529" stroke-width="0.3"/>
-<text x="258" y="109" font-size="2.2" text-anchor="start" fill="#212529">вывод XIAO</text>
+<text x="258" y="109" font-size="2.2" text-anchor="start" fill="#212529">вивід XIAO</text>
 <circle cx="253" cy="113.2" r="1.25" fill="#ffffff" stroke="#212529" stroke-width="0.35"/>
 <circle cx="253" cy="113.2" r="0.4" fill="#212529"/>
-<text x="258" y="114" font-size="2.2" text-anchor="start" fill="#212529">вывод детали</text>
+<text x="258" y="114" font-size="2.2" text-anchor="start" fill="#212529">вивід деталі</text>
 <circle cx="253" cy="118.2" r="1.05" fill="#495057"/>
-<text x="258" y="119" font-size="2.2" text-anchor="start" fill="#212529">пайка провода</text>
+<text x="258" y="119" font-size="2.2" text-anchor="start" fill="#212529">паяння дроту</text>
 <circle cx="253" cy="123.2" r="2.0" fill="none" stroke="#495057" stroke-width="0.4" stroke-dasharray="0.8 0.5"/>
-<text x="258" y="124" font-size="2.2" text-anchor="start" fill="#212529">провод к модулю</text>
-<text x="258" y="126.8" font-size="2.2" text-anchor="start" fill="#212529">реле (сверху)</text>
+<text x="258" y="124" font-size="2.2" text-anchor="start" fill="#212529">дріт до модуля</text>
+<text x="258" y="126.8" font-size="2.2" text-anchor="start" fill="#212529">реле (згори)</text>
 <rect x="250" y="128.9" width="6" height="3.4" fill="none" stroke="#adb5bd" stroke-width="0.3" stroke-dasharray="1 0.7"/>
-<text x="258" y="131.5" font-size="2.2" text-anchor="start" fill="#212529">корпус на другой</text>
-<text x="258" y="134.3" font-size="2.2" text-anchor="start" fill="#212529">стороне</text>
-<text x="10" y="183" font-size="2.4" text-anchor="start" fill="#343a40">Отверстия: столбцы A…W, ряды 1…24. Буквы C, D, I, O, R пропущены, чтобы адрес отверстия не путался с C1, D3, R1 и цифрами 0 и 1. A1: верхний левый угол со стороны деталей.</text>
-<text x="10" y="187.6" font-size="2.4" text-anchor="start" fill="#343a40">18 × 24 отверстия: оценка, сверить с купленной платой. Столбец W и ряд 24 не заняты: плата на один столбец или ряд меньше годится без изменений.</text>
-<text x="10" y="192.2" font-size="2.4" text-anchor="start" fill="#343a40">Резисторы лёжа, выводы согнуты на нужное расстояние; у C1 и клемм KF301 выводы через одно отверстие (5,08 мм). Размеры корпусов C1 и KF301 на рисунке оценочные.</text>
-<text x="10" y="196.8" font-size="2.4" text-anchor="start" fill="#343a40">Провода снизу: голый лужёный провод или обрезки выводов вдоль отверстий, пайка в каждом показанном отверстии вместе с тем, что в нём стоит. Поэтому гребёнки, клеммы и провода к модулю реле ставятся до проводов снизу.</text>
-<text x="10" y="201.4" font-size="2.4" text-anchor="start" fill="#343a40">XIAO держит гребёнки ровно, пока паяются их штыри, потом снимается; сама XIAO паяется сверху последней. З: вход «закрыто», О: вход «открыто». Порядок пайки: docs/wiring.md, п. 4.5.</text>
+<text x="258" y="131.5" font-size="2.2" text-anchor="start" fill="#212529">корпус на іншому</text>
+<text x="258" y="134.3" font-size="2.2" text-anchor="start" fill="#212529">боці</text>
+<text x="10" y="183" font-size="2.4" text-anchor="start" fill="#343a40">Отвори: стовпці A…W, ряди 1…24. Літери C, D, I, O, R пропущено, щоб адреса отвору не плуталася з C1, D3, R1 та цифрами 0 і 1. A1: верхній лівий кут з боку деталей.</text>
+<text x="10" y="187.6" font-size="2.4" text-anchor="start" fill="#343a40">18 × 24 отвори: оцінка, звірити з придбаною платою. Стовпець W і ряд 24 не зайняті: плата на один стовпець або ряд менша годиться без змін.</text>
+<text x="10" y="192.2" font-size="2.4" text-anchor="start" fill="#343a40">Резистори лежачи, виводи зігнуті на потрібну відстань; у C1 і клем KF301 виводи через один отвір (5,08 мм). Розміри корпусів C1 і KF301 на малюнку орієнтовні.</text>
+<text x="10" y="196.8" font-size="2.4" text-anchor="start" fill="#343a40">Дроти знизу: голий лудений дріт або обрізки виводів уздовж отворів, паяння в кожному показаному отворі разом із тим, що в ньому стоїть. Тому гребінки, клеми та дроти до модуля реле ставляться до дротів знизу.</text>
+<text x="10" y="201.4" font-size="2.4" text-anchor="start" fill="#343a40">XIAO тримає гребінки рівно, поки паяються їхні штирі, потім знімається; сама XIAO паяється згори останньою. З: вхід «закрито», В: вхід «відкрито». Порядок паяння: docs/wiring.md, п. 4.5.</text>
 </svg>
