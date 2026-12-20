@@ -108,9 +108,12 @@ public:
         const reed_event_t closed_event =
             sample_due ? sample(&closed_, raw.closed_active, EVENT_REED_CLOSED) : REED_EVENT_NONE;
         const reed_event_t open_event = sample_due ? sample(&open_, raw.open_active, EVENT_REED_OPEN) : REED_EVENT_NONE;
+        // Steadiness takes this step's readings too: on a skipped sample the filters have not seen a contact
+        // that already changed.
         if (reed_filter_known(&closed_) && reed_filter_known(&open_)) {
-            door_model_on_reeds(&model_, reed_filter_active(&closed_), reed_filter_active(&open_),
-                                reed_filter_steady(&closed_) && reed_filter_steady(&open_), now_ms_);
+            const bool steady =
+                reed_filter_steady(&closed_, raw.closed_active) && reed_filter_steady(&open_, raw.open_active);
+            door_model_on_reeds(&model_, reed_filter_active(&closed_), reed_filter_active(&open_), steady, now_ms_);
         }
         door_model_tick(&model_, now_ms_);
         door_snapshot_t door = door_model_snapshot(&model_);

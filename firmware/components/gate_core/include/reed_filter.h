@@ -44,10 +44,11 @@ reed_event_t reed_filter_sample(reed_filter_t *f, bool raw_active);
 bool reed_filter_known(const reed_filter_t *f);
 /* The filtered level; meaningful only when reed_filter_known() is true. */
 bool reed_filter_active(const reed_filter_t *f);
-/* The level is known and the counter sits on its edge: no level change is under way. False from the first
- * sample off the edge until the counter is back on it or has reached the other edge: for up to REED_STABLE_MS
- * after the magnet left, the level is that of a contact already open. */
-bool reed_filter_steady(const reed_filter_t *f);
+/* The level is known, the counter sits on its edge and raw_active, this step's contact reading, matches the
+ * level: no level change is under way. False from the first reading off the level until the counter is back on
+ * its edge or has reached the other one: for up to REED_STABLE_MS after the magnet left, the level is that of a
+ * contact already open. The reading counts even when reed_sample_due skipped this step's sample. */
+bool reed_filter_steady(const reed_filter_t *f, bool raw_active);
 
 /* The filter counts samples, not time: REED_STABLE_MS holds only while the samples are GATE_STEP_MS apart. A
  * task that ran late catches up with several steps at once, and counting their samples would shorten the

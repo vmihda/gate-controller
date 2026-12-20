@@ -70,9 +70,9 @@ bool reed_filter_active(const reed_filter_t *f)
     return f->active;
 }
 
-bool reed_filter_steady(const reed_filter_t *f)
+bool reed_filter_steady(const reed_filter_t *f, bool raw_active)
 {
-    return f->known && f->count == (f->active ? REED_FILTER_MAX : 0u);
+    return f->known && raw_active == f->active && f->count == (f->active ? REED_FILTER_MAX : 0u);
 }
 
 void reed_sample_clock_init(reed_sample_clock_t *c)

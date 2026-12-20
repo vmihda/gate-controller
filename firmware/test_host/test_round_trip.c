@@ -375,8 +375,9 @@ static void step(rig_t *r)
     (void)reed_filter_sample(&r->f_closed, r->phys_closed);
     (void)reed_filter_sample(&r->f_open, r->phys_open);
     if (reed_filter_known(&r->f_closed) && reed_filter_known(&r->f_open)) {
-        door_model_on_reeds(&r->model, reed_filter_active(&r->f_closed), reed_filter_active(&r->f_open),
-                            reed_filter_steady(&r->f_closed) && reed_filter_steady(&r->f_open), now);
+        const bool steady =
+            reed_filter_steady(&r->f_closed, r->phys_closed) && reed_filter_steady(&r->f_open, r->phys_open);
+        door_model_on_reeds(&r->model, reed_filter_active(&r->f_closed), reed_filter_active(&r->f_open), steady, now);
     }
     door_model_tick(&r->model, now);
     const door_snapshot_t door = door_model_snapshot(&r->model);
@@ -1374,6 +1375,92 @@ static void test_command_during_the_departure_lag_of_the_filter_waits(void)
     run_command_during_departure_lag(GATE_CMD_CLOSE);
 }
 
+// The reed part of a gate task step as gate_task.cpp runs it: the contacts read every step, the filters sampled
+// only when the sample clock lets the step through, the steadiness from the filters and this step's contacts.
+// A step on the same RTOS tick as the last one is a catch-up step xTaskDelayUntil runs late: its sample is
+// skipped.
+typedef struct task_mirror {
+    reed_filter_t f_closed, f_open;
+    reed_sample_clock_t clock;
+    door_model_t model;
+    gate_controller_t ctrl;
+    uint32_t tick;
+    uint32_t now;
+    unsigned pulses;
+} task_mirror_t;
+
+static bool mirror_relay(void *ctx)
+{
+    ((task_mirror_t *)ctx)->pulses++;
+    return true;
+}
+
+static void mirror_init(task_mirror_t *t)
+{
+    *t = (task_mirror_t){.now = 0};
+    gate_settings_t s;
+    gate_settings_defaults(&s);
+    reed_filter_init(&t->f_closed);
+    reed_filter_init(&t->f_open);
+    reed_sample_clock_init(&t->clock);
+    door_model_init(&t->model, &s, at(0));
+    gate_controller_init(&t->ctrl, at(0), mirror_relay, t);
+    gate_controller_set_settings(&t->ctrl, &s);
+}
+
+static void mirror_step(task_mirror_t *t, bool raw_closed, bool raw_open, bool new_tick)
+{
+    t->now += GATE_STEP_MS;
+    t->tick += new_tick ? 1u : 0u;
+    const uint32_t now = at(t->now);
+    if (reed_sample_due(&t->clock, t->tick, 1u)) {
+        (void)reed_filter_sample(&t->f_closed, raw_closed);
+        (void)reed_filter_sample(&t->f_open, raw_open);
+    }
+    if (reed_filter_known(&t->f_closed) && reed_filter_known(&t->f_open)) {
+        door_model_on_reeds(&t->model, reed_filter_active(&t->f_closed), reed_filter_active(&t->f_open),
+                            reed_filter_steady(&t->f_closed, raw_closed) && reed_filter_steady(&t->f_open, raw_open),
+                            now);
+    }
+    door_model_tick(&t->model, now);
+    const door_snapshot_t door = door_model_snapshot(&t->model);
+    if (gate_controller_step(&t->ctrl, &door, now)) {
+        door_model_on_pulse(&t->model, now);
+    }
+}
+
+// The door stands settled on "closed"; the magnet leaves exactly on a catch-up step whose sample is skipped. The
+// filters still sit on the "closed" edge, but that step's contact is open: neither "open" may pulse into the
+// moving door nor "close" end as already there.
+static void run_command_on_a_skipped_sample(gate_cmd_t cmd)
+{
+    task_mirror_t t;
+    mirror_init(&t);
+    door_snapshot_t settled = door_model_snapshot(&t.model);
+    while (!door_snapshot_at_rest(&settled) && t.now < 20000u) {
+        mirror_step(&t, true, false, true);
+        settled = door_model_snapshot(&t.model);
+    }
+    CHECK(settled.state == GATE_STATE_CLOSED && settled.settled && door_snapshot_at_rest(&settled));
+
+    gate_controller_command(&t.ctrl, cmd, at(t.now));
+    mirror_step(&t, false, false, false);  // the catch-up step: same tick, contact already open
+    CHECK(t.pulses == 0u);
+    CHECK(gate_controller_busy(&t.ctrl));
+    for (unsigned i = 0; i < REED_FILTER_MAX; i++) {  // then on time, the magnet gone
+        mirror_step(&t, false, false, true);
+    }
+    CHECK(t.pulses == 0u);
+    CHECK(gate_controller_busy(&t.ctrl));
+    CHECK(door_model_snapshot(&t.model).state == GATE_STATE_OPENING);
+}
+
+static void test_command_on_a_skipped_sample_with_the_contact_changed_waits(void)
+{
+    run_command_on_a_skipped_sample(GATE_CMD_OPEN);
+    run_command_on_a_skipped_sample(GATE_CMD_CLOSE);
+}
+
 int main(void)
 {
     const uint32_t starts[2] = {0u, UINT32_MAX - 3000u};
@@ -1393,6 +1480,7 @@ int main(void)
         RUN_TEST(test_scenario_11_drive_power_cut_during_travel);
         RUN_TEST(test_scenario_12_both_reeds_and_cut_line);
         RUN_TEST(test_command_during_the_departure_lag_of_the_filter_waits);
+        RUN_TEST(test_command_on_a_skipped_sample_with_the_contact_changed_waits);
         RUN_TEST(test_random_sequences_hold_invariants);
     }
     return MINITEST_RESULT();

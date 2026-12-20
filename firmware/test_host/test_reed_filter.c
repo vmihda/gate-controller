@@ -308,25 +308,38 @@ static void test_steady_only_on_the_edge_of_a_known_level(void)
     reed_filter_t f;
     tally_t t = {0};
     reed_filter_init(&f);
-    CHECK(!reed_filter_steady(&f));
+    CHECK(!reed_filter_steady(&f, true));
     feed(&f, &t, true, REED_FILTER_MAX / 2u);
     CHECK(reed_filter_known(&f));
-    CHECK(reed_filter_steady(&f));
+    CHECK(reed_filter_steady(&f, true));
 
     feed(&f, &t, false, 1);  // the magnet leaves: the level is still "closed" for REED_STABLE_MS
     CHECK(reed_filter_active(&f));
-    CHECK(!reed_filter_steady(&f));
+    CHECK(!reed_filter_steady(&f, false));
     feed(&f, &t, false, REED_FILTER_MAX - 2u);
     CHECK(reed_filter_active(&f));
-    CHECK(!reed_filter_steady(&f));
+    CHECK(!reed_filter_steady(&f, false));
     feed(&f, &t, false, 1);
     CHECK(!reed_filter_active(&f));
-    CHECK(reed_filter_steady(&f));
+    CHECK(reed_filter_steady(&f, false));
 
     feed(&f, &t, true, 1);  // a glitch: off the edge until the counter is back on it
-    CHECK(!reed_filter_steady(&f));
+    CHECK(!reed_filter_steady(&f, true));
     feed(&f, &t, false, 1);
-    CHECK(reed_filter_steady(&f));
+    CHECK(reed_filter_steady(&f, false));
+}
+
+// A step whose sample the clock skips still reads the contact. If that reading already differs from the
+// filtered level, a level change may be under way, though the counter has not moved off its edge.
+static void test_steady_needs_this_steps_contact_to_match_the_level(void)
+{
+    reed_filter_t f;
+    settle(&f, true);
+    CHECK(reed_filter_steady(&f, true));
+    CHECK(!reed_filter_steady(&f, false));
+    settle(&f, false);
+    CHECK(reed_filter_steady(&f, false));
+    CHECK(!reed_filter_steady(&f, true));
 }
 
 // The filter counts samples, so only samples one period apart may be counted. A late task catching up runs
@@ -397,6 +410,7 @@ int main(void)
     RUN_TEST(test_no_deviation_before_the_first_level);
     RUN_TEST(test_slow_magnet_at_zone_edge);
     RUN_TEST(test_steady_only_on_the_edge_of_a_known_level);
+    RUN_TEST(test_steady_needs_this_steps_contact_to_match_the_level);
     RUN_TEST(test_sample_clock_counts_one_sample_per_period);
     RUN_TEST(test_catch_up_burst_does_not_shorten_the_stable_window);
 
