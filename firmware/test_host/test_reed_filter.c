@@ -302,6 +302,84 @@ static void test_glitch_window_keeps_counts_across_the_wrap(void)
     CHECK(reed_glitch_count(&w, t0 + 5000u) == 6u);
 }
 
+// Steady: the counter sits on the edge of the known level, so no level change is under way.
+static void test_steady_only_on_the_edge_of_a_known_level(void)
+{
+    reed_filter_t f;
+    tally_t t = {0};
+    reed_filter_init(&f);
+    CHECK(!reed_filter_steady(&f));
+    feed(&f, &t, true, REED_FILTER_MAX / 2u);
+    CHECK(reed_filter_known(&f));
+    CHECK(reed_filter_steady(&f));
+
+    feed(&f, &t, false, 1);  // the magnet leaves: the level is still "closed" for REED_STABLE_MS
+    CHECK(reed_filter_active(&f));
+    CHECK(!reed_filter_steady(&f));
+    feed(&f, &t, false, REED_FILTER_MAX - 2u);
+    CHECK(reed_filter_active(&f));
+    CHECK(!reed_filter_steady(&f));
+    feed(&f, &t, false, 1);
+    CHECK(!reed_filter_active(&f));
+    CHECK(reed_filter_steady(&f));
+
+    feed(&f, &t, true, 1);  // a glitch: off the edge until the counter is back on it
+    CHECK(!reed_filter_steady(&f));
+    feed(&f, &t, false, 1);
+    CHECK(reed_filter_steady(&f));
+}
+
+// The filter counts samples, so only samples one period apart may be counted. A late task catching up runs
+// several steps at once; counting them would end the stable window early.
+static void test_sample_clock_counts_one_sample_per_period(void)
+{
+    reed_sample_clock_t c;
+    reed_sample_clock_init(&c);
+    CHECK(reed_sample_due(&c, 100u, 1u));  // the first sample
+    CHECK(!reed_sample_due(&c, 100u, 1u));
+    CHECK(reed_sample_due(&c, 101u, 1u));
+    CHECK(!reed_sample_due(&c, 101u, 1u));
+    CHECK(reed_sample_due(&c, 105u, 1u));  // after a stall: one sample, not five
+
+    reed_sample_clock_init(&c);
+    CHECK(reed_sample_due(&c, 7u, 2u));
+    CHECK(!reed_sample_due(&c, 8u, 2u));
+    CHECK(reed_sample_due(&c, 9u, 2u));
+
+    reed_sample_clock_init(&c);
+    CHECK(reed_sample_due(&c, UINT32_MAX, 1u));
+    CHECK(!reed_sample_due(&c, UINT32_MAX, 1u));
+    CHECK(reed_sample_due(&c, 0u, 1u));  // across the wrap
+}
+
+static void test_catch_up_burst_does_not_shorten_the_stable_window(void)
+{
+    reed_filter_t f;
+    settle(&f, true);
+    reed_sample_clock_t c;
+    reed_sample_clock_init(&c);
+    tally_t t = {0};
+    uint32_t tick = 1000u;
+    // A stall: REED_FILTER_MAX steps run back to back within one tick, the magnet already gone.
+    for (unsigned i = 0; i < REED_FILTER_MAX; i++) {
+        if (reed_sample_due(&c, tick, 1u)) {
+            feed(&f, &t, false, 1);
+        }
+    }
+    CHECK(reed_filter_active(&f));
+    CHECK(t.fed == 1u);
+    // Then one step per tick: the level changes on the REED_FILTER_MAX-th counted sample.
+    while (t.changed == 0u) {
+        tick++;
+        if (reed_sample_due(&c, tick, 1u)) {
+            feed(&f, &t, false, 1);
+        }
+    }
+    CHECK(!reed_filter_active(&f));
+    CHECK(t.fed == REED_FILTER_MAX);
+    CHECK(tick - 1000u == REED_FILTER_MAX - 1u);
+}
+
 int main(void)
 {
     RUN_TEST(test_window_is_thirty_samples);
@@ -318,6 +396,9 @@ int main(void)
     RUN_TEST(test_each_separate_excursion_is_counted);
     RUN_TEST(test_no_deviation_before_the_first_level);
     RUN_TEST(test_slow_magnet_at_zone_edge);
+    RUN_TEST(test_steady_only_on_the_edge_of_a_known_level);
+    RUN_TEST(test_sample_clock_counts_one_sample_per_period);
+    RUN_TEST(test_catch_up_burst_does_not_shorten_the_stable_window);
 
     const uint32_t starts[2] = {0u, UINT32_MAX - 3000u};
     for (unsigned i = 0; i < 2u; i++) {

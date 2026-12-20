@@ -25,12 +25,12 @@ static void start(door_model_t *m, bool closed_active, bool open_active)
     gate_settings_t s;
     gate_settings_defaults(&s);
     door_model_init(m, &s, at(0));
-    door_model_on_reeds(m, closed_active, open_active, at(0));
+    door_model_on_reeds(m, closed_active, open_active, true, at(0));
 }
 
 static void reeds(door_model_t *m, uint32_t ms, bool closed_active, bool open_active)
 {
-    door_model_on_reeds(m, closed_active, open_active, at(ms));
+    door_model_on_reeds(m, closed_active, open_active, true, at(ms));
 }
 
 static door_snapshot_t tick(door_model_t *m, uint32_t ms)
@@ -95,7 +95,7 @@ static void test_end_reeds_settle_after_delay_and_reverse_margin(void)
         door_model_t m;
         gate_settings_t s = {30, 30, 0};
         door_model_init(&m, &s, at(0));
-        door_model_on_reeds(&m, closed_end[i], !closed_end[i], at(0));
+        door_model_on_reeds(&m, closed_end[i], !closed_end[i], true, at(0));
         CHECK(!tick(&m, 4990).settled);  // 3 s + 0 s + 2 s
         CHECK(tick(&m, 5000).settled);
 
@@ -623,7 +623,10 @@ static void test_at_rest(void)
         door_snapshot_t d = {0};
         d.state = cases[i].state;
         d.settled = cases[i].settled;
+        d.reeds_steady = true;
         CHECK(door_snapshot_at_rest(&d) == cases[i].at_rest);
+        d.reeds_steady = false;  // a reed level change under way: never at rest
+        CHECK(!door_snapshot_at_rest(&d));
     }
 
     // The same through the model.
@@ -635,6 +638,75 @@ static void test_at_rest(void)
     CHECK(!door_snapshot_at_rest(&d));
     d = tick(&m, SETTLE_MS);
     CHECK(door_snapshot_at_rest(&d));
+}
+
+// A reed filter off the edge of its level: the magnet may have just left, and the level the model has is up
+// to REED_STABLE_MS old. The door is not at rest then, settled end or PARTIAL alike; the settle time goes on.
+static void test_unsteady_reeds_are_not_at_rest(void)
+{
+    door_model_t m;
+    start(&m, true, false);
+    door_snapshot_t d = tick(&m, SETTLE_MS);
+    CHECK(d.reeds_steady);
+    CHECK(door_snapshot_at_rest(&d));
+
+    door_model_on_reeds(&m, true, false, false, at(SETTLE_MS + 10u));
+    d = door_model_snapshot(&m);
+    CHECK(d.state == GATE_STATE_CLOSED);
+    CHECK(d.settled);
+    CHECK(!d.reeds_steady);
+    CHECK(!door_snapshot_at_rest(&d));
+    d = tick(&m, SETTLE_MS + 20u);
+    CHECK(!door_snapshot_at_rest(&d));
+
+    reeds(&m, SETTLE_MS + 30u, true, false);  // back on the edge: a glitch, not a departure
+    d = door_model_snapshot(&m);
+    CHECK(d.reeds_steady);
+    CHECK(door_snapshot_at_rest(&d));
+
+    start(&m, false, false);
+    d = tick(&m, 97000u);  // the travel window of the default settings
+    CHECK(d.state == GATE_STATE_PARTIAL);
+    CHECK(door_snapshot_at_rest(&d));
+    door_model_on_reeds(&m, false, false, false, at(97010u));
+    d = door_model_snapshot(&m);
+    CHECK(d.state == GATE_STATE_PARTIAL);
+    CHECK(!door_snapshot_at_rest(&d));
+}
+
+// A door standing on an end reed stays settled however long it stands: the uint32_t clock wraps after 2^32 ms
+// (about 49.7 days), and the settle time must not count again from there. Settings changed meanwhile, a longer
+// D included, do not unsettle it either: it has stood far longer than any settle time.
+static void test_end_stays_settled_across_the_clock_wrap(void)
+{
+    const bool closed_end[2] = {true, false};
+    for (unsigned i = 0; i < 2u; i++) {
+        door_model_t m;
+        gate_settings_t s = {30, 30, 0};
+        door_model_init(&m, &s, at(0));
+        door_model_on_reeds(&m, closed_end[i], !closed_end[i], true, at(0));
+        CHECK(tick(&m, 5000).settled);
+
+        // The gate task steps every 10 ms; here every 2^20 ms is enough to cross the wrap twice.
+        const uint64_t step_ms = 1u << 20;
+        const uint64_t end_ms = 2u * ((uint64_t)UINT32_MAX + 1u) + 30000u;
+        bool always_settled = true;
+        bool changed = false;
+        for (uint64_t t = 5000u + step_ms; t <= end_ms; t += step_ms) {
+            if (!changed && t > (uint64_t)UINT32_MAX - 100000u) {
+                const gate_settings_t longest = {GATE_TRAVEL_MAX_S, GATE_TRAVEL_MAX_S, GATE_DELAY_MAX_S};
+                door_model_set_settings(&m, &longest);
+                changed = true;
+            }
+            const uint32_t now = (uint32_t)t;  // the clock wraps
+            door_model_on_reeds(&m, closed_end[i], !closed_end[i], true, at(now));
+            door_model_tick(&m, at(now));
+            const door_snapshot_t d = door_model_snapshot(&m);
+            always_settled = always_settled && d.settled && door_snapshot_at_rest(&d);
+        }
+        CHECK(changed);
+        CHECK(always_settled);
+    }
 }
 
 int main(void)
@@ -667,6 +739,8 @@ int main(void)
         RUN_TEST(test_confirm_follows_settings);
         RUN_TEST(test_settings_change_applies_from_next_motion);
         RUN_TEST(test_at_rest);
+        RUN_TEST(test_unsteady_reeds_are_not_at_rest);
+        RUN_TEST(test_end_stays_settled_across_the_clock_wrap);
     }
     return MINITEST_RESULT();
 }

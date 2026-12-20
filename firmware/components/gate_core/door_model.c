@@ -2,6 +2,12 @@
 
 #include "door_timing.h"
 
+/* Longest time on an end reed the model keeps; door_model_tick runs far more often than every 2^32 - this. */
+#define END_HELD_MAX_MS 0x40000000u
+
+_Static_assert(DOOR_END_SETTLE_MS + GATE_DELAY_MAX_S * 1000u + DOOR_REVERSE_MARGIN_MS < END_HELD_MAX_MS,
+               "the longest settle time fits below the held time");
+
 static uint32_t elapsed(uint32_t now_ms, uint32_t since_ms)
 {
     return now_ms - since_ms;
@@ -141,8 +147,13 @@ static bool fault_cleared(const door_model_t *m, uint32_t now_ms)
 /* CLOSED or OPEN held long enough to be standing, with the settings in force: a stop inside an end reed zone
  * (just before the floor, or just after a closing from "open" started) may still reverse after the drive's
  * pause and maybe D (gate_settings_end_settle_ms). */
-static bool end_settled(const door_model_t *m, uint32_t now_ms)
+static bool end_settled(door_model_t *m, uint32_t now_ms)
 {
+    /* The time on the reed is counted by subtraction and would wrap to 0 after 2^32 ms. Held at END_HELD_MAX_MS,
+     * far above any settle time, it stays above it whatever the settings become. */
+    if (elapsed(now_ms, m->end_since_ms) > END_HELD_MAX_MS) {
+        m->end_since_ms = now_ms - END_HELD_MAX_MS;
+    }
     return elapsed(now_ms, m->end_since_ms) >= gate_settings_end_settle_ms(&m->settings);
 }
 
@@ -197,8 +208,9 @@ void door_model_init(door_model_t *m, const gate_settings_t *s, uint32_t now_ms)
     (void)now_ms; /* nothing is timed before the first levels */
 }
 
-void door_model_on_reeds(door_model_t *m, bool closed_active, bool open_active, uint32_t now_ms)
+void door_model_on_reeds(door_model_t *m, bool closed_active, bool open_active, bool steady, uint32_t now_ms)
 {
+    m->out.reeds_steady = steady;
     const door_reeds_t was = m->reeds;
     const bool first = m->out.state == GATE_STATE_UNKNOWN;
     m->reeds = reeds_of(closed_active, open_active);
@@ -271,6 +283,9 @@ door_snapshot_t door_model_snapshot(const door_model_t *m)
 
 bool door_snapshot_at_rest(const door_snapshot_t *s)
 {
+    if (!s->reeds_steady) {
+        return false;  /* a level may be up to REED_STABLE_MS old: the door may have just left its reed */
+    }
     return ((s->state == GATE_STATE_CLOSED || s->state == GATE_STATE_OPEN) && s->settled) ||
            s->state == GATE_STATE_PARTIAL;
 }

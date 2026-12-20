@@ -44,6 +44,23 @@ reed_event_t reed_filter_sample(reed_filter_t *f, bool raw_active);
 bool reed_filter_known(const reed_filter_t *f);
 /* The filtered level; meaningful only when reed_filter_known() is true. */
 bool reed_filter_active(const reed_filter_t *f);
+/* The level is known and the counter sits on its edge: no level change is under way. False from the first
+ * sample off the edge until the counter is back on it or has reached the other edge: for up to REED_STABLE_MS
+ * after the magnet left, the level is that of a contact already open. */
+bool reed_filter_steady(const reed_filter_t *f);
+
+/* The filter counts samples, not time: REED_STABLE_MS holds only while the samples are GATE_STEP_MS apart. A
+ * task that ran late catches up with several steps at once, and counting their samples would shorten the
+ * stable window. The clock lets through one sample per period. */
+typedef struct reed_sample_clock {
+    bool started;   /* a sample has been let through */
+    uint32_t last;  /* when */
+} reed_sample_clock_t;
+
+void reed_sample_clock_init(reed_sample_clock_t *c);
+/* True for the first sample and for one at least `period` after the last one let through; the caller then
+ * samples every filter. now and period share one unit (the gate task gives RTOS ticks) and now may wrap. */
+bool reed_sample_due(reed_sample_clock_t *c, uint32_t now, uint32_t period);
 
 /* Deviations in the last 60 s, as 60 one-second buckets. bucket_ms is the start of the newest bucket
  * and advances in 1000 ms steps by subtraction only, so the window survives the uint32_t wrap

@@ -70,6 +70,27 @@ bool reed_filter_active(const reed_filter_t *f)
     return f->active;
 }
 
+bool reed_filter_steady(const reed_filter_t *f)
+{
+    return f->known && f->count == (f->active ? REED_FILTER_MAX : 0u);
+}
+
+void reed_sample_clock_init(reed_sample_clock_t *c)
+{
+    c->started = false;
+    c->last = 0;
+}
+
+bool reed_sample_due(reed_sample_clock_t *c, uint32_t now, uint32_t period)
+{
+    if (c->started && (uint32_t)(now - c->last) < period) {
+        return false;
+    }
+    c->started = true;
+    c->last = now;
+    return true;
+}
+
 void reed_glitch_init(reed_glitch_window_t *w, uint32_t now_ms)
 {
     for (unsigned i = 0; i < GLITCH_BUCKETS; i++) {

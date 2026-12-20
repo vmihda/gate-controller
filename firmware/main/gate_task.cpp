@@ -27,6 +27,7 @@ const char *const TAG = "gate_task";
 static_assert(GATE_STEP_MS * configTICK_RATE_HZ % 1000u == 0u, "GATE_STEP_MS is not a whole number of ticks");
 constexpr TickType_t loop_period = pdMS_TO_TICKS(GATE_STEP_MS);
 static_assert(loop_period >= 1, "GATE_STEP_MS is shorter than a tick");
+static_assert(sizeof(TickType_t) == sizeof(uint32_t), "reed_sample_due takes the tick count as uint32_t");
 constexpr uint32_t task_stack_bytes = 4096;
 constexpr UBaseType_t command_queue_length = 4;
 
@@ -80,6 +81,7 @@ public:
         settings_ = settings;
         reed_filter_init(&closed_);
         reed_filter_init(&open_);
+        reed_sample_clock_init(&sample_clock_);
         reed_glitch_init(&closed_glitches_, now_ms_);
         reed_glitch_init(&open_glitches_, now_ms_);
         door_model_init(&model_, &settings_, now_ms_);
@@ -99,10 +101,16 @@ public:
         take_new_settings();
 
         const reed_levels raw = reed_in_read();
-        const reed_event_t closed_event = sample(&closed_, raw.closed_active, EVENT_REED_CLOSED);
-        const reed_event_t open_event = sample(&open_, raw.open_active, EVENT_REED_OPEN);
+        // xTaskDelayUntil runs the steps a late task missed back to back; the filters count only one sample per
+        // loop period, or such a burst would shorten REED_STABLE_MS. Ticks, not clock_ms: steps start on a tick,
+        // so on time they are exactly one period apart.
+        const bool sample_due = reed_sample_due(&sample_clock_, xTaskGetTickCount(), loop_period);
+        const reed_event_t closed_event =
+            sample_due ? sample(&closed_, raw.closed_active, EVENT_REED_CLOSED) : REED_EVENT_NONE;
+        const reed_event_t open_event = sample_due ? sample(&open_, raw.open_active, EVENT_REED_OPEN) : REED_EVENT_NONE;
         if (reed_filter_known(&closed_) && reed_filter_known(&open_)) {
-            door_model_on_reeds(&model_, reed_filter_active(&closed_), reed_filter_active(&open_), now_ms_);
+            door_model_on_reeds(&model_, reed_filter_active(&closed_), reed_filter_active(&open_),
+                                reed_filter_steady(&closed_) && reed_filter_steady(&open_), now_ms_);
         }
         door_model_tick(&model_, now_ms_);
         door_snapshot_t door = door_model_snapshot(&model_);
@@ -250,6 +258,7 @@ private:
     uint32_t now_ms_ = 0;  // this step's time, for every module
     gate_settings_t settings_{};
     reed_filter_t closed_{}, open_{};
+    reed_sample_clock_t sample_clock_{};
     reed_glitch_window_t closed_glitches_{}, open_glitches_{};
     door_model_t model_{};
     door_snapshot_t door_{};  // the snapshot published at the end of the last step

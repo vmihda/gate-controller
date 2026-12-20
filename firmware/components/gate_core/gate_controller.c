@@ -26,9 +26,11 @@ static gate_state_t target_state(gate_cmd_t cmd)
     return cmd == GATE_CMD_OPEN ? GATE_STATE_OPEN : GATE_STATE_CLOSED;
 }
 
+/* With the reed levels steady: a filter off its edge may hide a departure from the reed. */
 static bool settled_end(const door_snapshot_t *door)
 {
-    return (door->state == GATE_STATE_CLOSED || door->state == GATE_STATE_OPEN) && door->settled;
+    return (door->state == GATE_STATE_CLOSED || door->state == GATE_STATE_OPEN) && door->settled &&
+           door->reeds_steady;
 }
 
 /* FAULT ends any command and shows SENSOR_FAULT until the model leaves it, with or without a command. */

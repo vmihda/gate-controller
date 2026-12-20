@@ -375,7 +375,8 @@ static void step(rig_t *r)
     (void)reed_filter_sample(&r->f_closed, r->phys_closed);
     (void)reed_filter_sample(&r->f_open, r->phys_open);
     if (reed_filter_known(&r->f_closed) && reed_filter_known(&r->f_open)) {
-        door_model_on_reeds(&r->model, reed_filter_active(&r->f_closed), reed_filter_active(&r->f_open), now);
+        door_model_on_reeds(&r->model, reed_filter_active(&r->f_closed), reed_filter_active(&r->f_open),
+                            reed_filter_steady(&r->f_closed) && reed_filter_steady(&r->f_open), now);
     }
     door_model_tick(&r->model, now);
     const door_snapshot_t door = door_model_snapshot(&r->model);
@@ -1336,6 +1337,43 @@ static void test_random_sequences_hold_invariants(void)
     CHECK(g_cov.standing_checked > 0u && g_cov.success_checked > 0u);
 }
 
+// A remote press takes the door off a settled end reed; for REED_STABLE_MS the filter still gives that reed's
+// level, and the model still shows the settled end. A command in that time must neither pulse into the moving
+// door ("open" from "closed") nor end as already there ("close" at "closed"): it waits like any command while the
+// door may move, then follows the commands table.
+static void run_command_during_departure_lag(gate_cmd_t cmd)
+{
+    rig_t r;
+    start_default(&r, cmd == GATE_CMD_OPEN ? "open during the departure lag" : "close during the departure lag",
+                  SC_CLOSED);
+    r.invisible = true;  // the remote press
+    wall_press(&r);
+    CHECK(run_until(&r, closed_reed_left, SC_DELAY_S * 1000u + SC_OPEN_MS));
+    CHECK(r.door.state == GATE_STATE_CLOSED && r.door.settled);  // the filter has not seen it yet
+    command(&r, cmd);
+    run_for(&r, REED_STABLE_MS + GATE_STEP_MS);
+    CHECK(r.pulses == 0u);
+    CHECK(gate_controller_busy(&r.ctrl));
+    CHECK(r.door.state == GATE_STATE_OPENING);
+
+    CHECK(run_until(&r, idle, gate_settings_max_command_ms(&r.settings)));
+    CHECK(r.result == GATE_ERR_NONE);
+    if (cmd == GATE_CMD_OPEN) {
+        CHECK(r.pulses == 0u);  // the remote opened it
+        CHECK(view_open(&r));
+    } else {
+        CHECK(r.pulses == 1u);  // one pulse from the settled "open"
+        CHECK(view_closed(&r));
+    }
+    CHECK(r.violations == 0u);
+}
+
+static void test_command_during_the_departure_lag_of_the_filter_waits(void)
+{
+    run_command_during_departure_lag(GATE_CMD_OPEN);
+    run_command_during_departure_lag(GATE_CMD_CLOSE);
+}
+
 int main(void)
 {
     const uint32_t starts[2] = {0u, UINT32_MAX - 3000u};
@@ -1354,6 +1392,7 @@ int main(void)
         RUN_TEST(test_scenario_10_device_reboot_during_travel);
         RUN_TEST(test_scenario_11_drive_power_cut_during_travel);
         RUN_TEST(test_scenario_12_both_reeds_and_cut_line);
+        RUN_TEST(test_command_during_the_departure_lag_of_the_filter_waits);
         RUN_TEST(test_random_sequences_hold_invariants);
     }
     return MINITEST_RESULT();

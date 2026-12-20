@@ -35,6 +35,9 @@ typedef struct door_snapshot {
     uint32_t open_travel_ms, close_travel_ms;  /* last full travel, reed to reed; 0 = none yet */
     uint32_t depart_ms;       /* last time from our pulse to leaving the reed; 0 = none yet */
     uint32_t travels;         /* grows at every reed-to-reed travel; not on a return to the reed it left */
+    bool reeds_steady;        /* both reed filters on the edge of their level (reed_filter_steady): no level
+                               * change under way. Without it the door is not at rest, and a settled end may be
+                               * a door that has just left the reed */
 } door_snapshot_t;
 
 /* Which reed switches are closed, as one value. */
@@ -63,8 +66,9 @@ typedef struct door_model {
 } door_model_t;
 
 void door_model_init(door_model_t *m, const gate_settings_t *s, uint32_t now_ms);
-/* Call every step once both reed filters know their level; UNKNOWN until the first call. */
-void door_model_on_reeds(door_model_t *m, bool closed_active, bool open_active, uint32_t now_ms);
+/* Call every step once both reed filters know their level; UNKNOWN until the first call. steady: both filters
+ * are on the edge of their level (reed_filter_steady), copied to the snapshot as reeds_steady. */
+void door_model_on_reeds(door_model_t *m, bool closed_active, bool open_active, bool steady, uint32_t now_ms);
 /* A pulse relay_out accepted. From CLOSED or OPEN: OPENING or CLOSING, awaiting the departure for the
  * confirmation time. Between the reeds: MOVING with a window from the pulse. Ignored in UNKNOWN, FAULT
  * and while both reeds are closed. A short both-closed reading keeps the wait for the departure: back on
@@ -75,7 +79,7 @@ void door_model_set_settings(door_model_t *m, const gate_settings_t *s);
 /* Runs the time limits: settle, confirmation, travel window, fault entry and exit. */
 void door_model_tick(door_model_t *m, uint32_t now_ms);
 door_snapshot_t door_model_snapshot(const door_model_t *m);
-/* Settled CLOSED or OPEN, or PARTIAL: the only states a pulse may be given in. */
+/* Settled CLOSED or OPEN, or PARTIAL, with the reed levels steady: the only states a pulse may be given in. */
 bool door_snapshot_at_rest(const door_snapshot_t *s);
 
 #ifdef __cplusplus

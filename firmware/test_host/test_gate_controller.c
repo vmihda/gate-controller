@@ -34,6 +34,7 @@ typedef struct rig {
     bool levels_known;  // the reed filters have given their levels
     bool closed_reed;
     bool open_reed;
+    bool unsteady;      // a reed filter is off the edge of its level: a level change may be under way
     bool refuse;        // the relay refuses every pulse
     uint32_t now;       // relative time of the last step
     unsigned asked;     // pulse requests to the relay, accepted or refused
@@ -70,7 +71,7 @@ static void rig_start_at(rig_t *r, bool closed_reed, bool open_reed, uint32_t st
     r->levels_known = true;
     r->closed_reed = closed_reed;
     r->open_reed = open_reed;
-    door_model_on_reeds(&r->model, closed_reed, open_reed, at(start));
+    door_model_on_reeds(&r->model, closed_reed, open_reed, true, at(start));
 }
 
 // A rig whose reed filters give their first levels at t0.
@@ -85,7 +86,7 @@ static void step(rig_t *r)
     r->now += GATE_STEP_MS;
     const uint32_t now = at(r->now);
     if (r->levels_known) {
-        door_model_on_reeds(&r->model, r->closed_reed, r->open_reed, now);
+        door_model_on_reeds(&r->model, r->closed_reed, r->open_reed, !r->unsteady, now);
     }
     door_model_tick(&r->model, now);
     const door_snapshot_t door = door_model_snapshot(&r->model);
@@ -910,7 +911,7 @@ static void test_pulse_starts_keep_the_spacing(void)
 {
     rig_t r;
     rig_init(&r);
-    const door_snapshot_t door = {.state = GATE_STATE_PARTIAL};
+    const door_snapshot_t door = {.state = GATE_STATE_PARTIAL, .reeds_steady = true};
     gate_controller_command(&r.ctrl, GATE_CMD_OPEN, at(0));
     CHECK(gate_controller_step(&r.ctrl, &door, at(10)));
     gate_controller_command(&r.ctrl, GATE_CMD_CLOSE, at(20));
@@ -949,6 +950,7 @@ static void test_no_pulse_without_command(void)
             .awaiting_departure = (bits & 0x200u) != 0,
             .departures = bits >> 16,
             .window_end_ms = at(i * GATE_STEP_MS) + (bits & 0xFFFFu),
+            .reeds_steady = (bits & 0x400u) != 0,
         };
         CHECK(!gate_controller_step(&r.ctrl, &door, at(i * GATE_STEP_MS)));
         CHECK(!busy(&r));
@@ -975,6 +977,87 @@ static void test_target_is_the_running_command(void)
     run_to(&r, WINDOW_MS + 20u + SETTLE_MS);
     CHECK(!busy(&r));
     CHECK(gate_controller_target(&r.ctrl) == GATE_TARGET_NONE);
+}
+
+// The door leaves a settled end reed by the remote: for REED_STABLE_MS the filter still gives the old level,
+// off the edge. Neither a pulse ("open" from "closed") nor "already there" ("close" at "closed") may come from
+// that stale level; the command waits, and follows the table once the levels are steady again.
+static void test_unsteady_reeds_hold_the_pulse_and_the_success(void)
+{
+    rig_t r;
+    settled_on(&r, true);
+    r.unsteady = true;
+    command(&r, GATE_CMD_OPEN);
+    run_to(&r, 3300);
+    CHECK(busy(&r));
+    CHECK(r.asked == 0);
+    r.unsteady = false;  // back on the edge: it was a glitch
+    run_to(&r, 3310);
+    CHECK(r.pulses == 1);
+    CHECK(r.last_pulse == 3310);
+
+    settled_on(&r, true);
+    r.unsteady = true;
+    command(&r, GATE_CMD_CLOSE);
+    run_to(&r, 3300);
+    CHECK(busy(&r));
+    CHECK(error(&r) == GATE_ERR_NONE);
+    r.unsteady = false;
+    run_to(&r, 3310);
+    CHECK(!busy(&r));
+    CHECK(error(&r) == GATE_ERR_NONE);
+    CHECK(r.asked == 0);
+
+    partial(&r);
+    r.unsteady = true;  // the door may be arriving at a reed
+    command(&r, GATE_CMD_OPEN);
+    run_to(&r, WINDOW_MS + 300u);
+    CHECK(busy(&r));
+    CHECK(r.asked == 0);
+    r.unsteady = false;
+    run_to(&r, WINDOW_MS + 310u);
+    CHECK(r.pulses == 1);
+}
+
+// The levels never steady: the command keeps its wait limit and gives no pulse.
+static void test_unsteady_reeds_for_max_wait_is_travel_timeout_without_pulse(void)
+{
+    rig_t r;
+    settled_on(&r, true);
+    r.unsteady = true;
+    command(&r, GATE_CMD_OPEN);  // arrives at 3000
+    run_to(&r, 3000u + MAX_WAIT_MS - 10u);
+    CHECK(busy(&r));
+    run_to(&r, 3000u + MAX_WAIT_MS);
+    CHECK(!busy(&r));
+    CHECK(error(&r) == GATE_ERR_TRAVEL_TIMEOUT);
+    r.unsteady = false;
+    run_to(&r, 3000u + MAX_WAIT_MS + 60000u);
+    CHECK(r.asked == 0);
+}
+
+// After our pulse the door settles on the target, but a filter is off its edge in that step: the door may be
+// leaving again, so the command does not end yet; with the levels steady it ends as a success.
+static void test_settled_target_with_unsteady_reeds_does_not_end_the_command(void)
+{
+    rig_t r;
+    settled_on(&r, true);
+    command(&r, GATE_CMD_OPEN);
+    run_to(&r, 3010);
+    CHECK(r.pulses == 1);
+    run_to(&r, 13010);
+    reeds(&r, false, false);
+    run_to(&r, 43000);
+    reeds(&r, false, true);  // on "open" from 43010, settled at 43010 + SETTLE_MS
+    run_to(&r, 43000u + SETTLE_MS);
+    r.unsteady = true;
+    run_to(&r, 43300u + SETTLE_MS);
+    CHECK(busy(&r));
+    r.unsteady = false;
+    run_to(&r, 43310u + SETTLE_MS);
+    CHECK(!busy(&r));
+    CHECK(error(&r) == GATE_ERR_NONE);
+    CHECK(r.pulses == 1);
 }
 
 int main(void)
@@ -1009,6 +1092,9 @@ int main(void)
         RUN_TEST(test_pulse_starts_keep_the_spacing);
         RUN_TEST(test_no_pulse_without_command);
         RUN_TEST(test_target_is_the_running_command);
+        RUN_TEST(test_unsteady_reeds_hold_the_pulse_and_the_success);
+        RUN_TEST(test_unsteady_reeds_for_max_wait_is_travel_timeout_without_pulse);
+        RUN_TEST(test_settled_target_with_unsteady_reeds_does_not_end_the_command);
     }
     return MINITEST_RESULT();
 }
